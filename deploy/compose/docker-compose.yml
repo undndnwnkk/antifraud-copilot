@@ -4,6 +4,10 @@ services:
   kafka:
     image: apache/kafka:4.2.0
     container_name: kafka
+    deploy:
+      resources:
+        limits:
+          memory: 1536m
     ports:
       - "127.0.0.1:${KAFKA_PORT:-9092}:${KAFKA_PORT:-9092}"
     environment:
@@ -37,6 +41,10 @@ services:
   clickhouse:
     image: clickhouse/clickhouse-server:26.8.61.11
     container_name: clickhouse
+    deploy:
+      resources:
+        limits:
+          memory: 2g
     ports:
       - "127.0.0.1:${CLICKHOUSE_HTTP_PORT:-8123}:8123"
       - "127.0.0.1:${CLICKHOUSE_NATIVE_PORT:-9000}:9000"
@@ -61,6 +69,10 @@ services:
   redis:
     image: redis:8.12.2-alpine
     container_name: redis
+    deploy:
+      resources:
+        limits:
+          memory: 256m
     command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}"]
     ports:
       - "127.0.0.1:${REDIS_PORT:-6379}:6379"
@@ -78,6 +90,10 @@ services:
   postgres:
     image: postgres:18.7-alpine
     container_name: postgres
+    deploy:
+      resources:
+        limits:
+          memory: 512m
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     environment:
@@ -100,6 +116,10 @@ services:
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.2
     container_name: keycloak
+    deploy:
+      resources:
+        limits:
+          memory: 1280m
     command: ["start-dev"]
     depends_on:
       postgres:

@@ -27,7 +27,7 @@ define require_service
 	}
 endef
 
-.PHONY: help build test lint lint-fix fmt tidy up down ps logs clean clean-bin
+.PHONY: help build test lint lint-fix fmt tidy up down ps logs smoke clean clean-bin
 
 help: ## Show this help
 	@echo "Usage: make <target>"
@@ -83,16 +83,19 @@ $(ENV_FILE):
 up: $(ENV_FILE) ## Start infra (kafka, clickhouse, redis, postgres, keycloak) and wait until healthy
 	$(COMPOSE) up -d --wait
 
-down: ## Stop infra, keep data volumes
+down: $(ENV_FILE) ## Stop infra, keep data volumes
 	$(COMPOSE) down
 
-ps: ## Show infra containers and their health
+ps: $(ENV_FILE) ## Show infra containers and their health
 	$(COMPOSE) ps
 
-logs: ## Follow infra logs, e.g. make logs or make logs S=kafka
+logs: $(ENV_FILE) ## Follow infra logs, e.g. make logs or make logs S=kafka
 	$(COMPOSE) logs -f --tail=100 $(S)
 
-clean: ## Stop infra and DELETE its data volumes
+smoke: $(ENV_FILE) ## Smoke-test running infra and gateway (run after make up)
+	ENV_FILE=$(ENV_FILE) COMPOSE_FILE=$(COMPOSE_FILE) GO=$(GO) ./scripts/smoke.sh
+
+clean: $(ENV_FILE) ## Stop infra and DELETE its data volumes
 	$(COMPOSE) down -v
 
 ## ---------- Housekeeping ----------
