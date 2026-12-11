@@ -183,11 +183,11 @@ def inject_fraud(
     world: World,
     payments: list[Payment],
     profiles: dict[UUID, ClientProfile],
-    fraud_rate: float,
+    victim_rate: float,
     start: datetime,
     days: int,
 ) -> tuple[list[Payment], list[FraudLabel]]:
-    n = max(1, int(len(world.clients) * fraud_rate))
+    n = max(1, int(len(world.clients) * victim_rate))
     victims = rnd.sample(world.clients, n)
 
     fraud_payments: list[Payment] = []

@@ -16,7 +16,7 @@ from generator.scenarios import inject_fraud
 from generator.world import build_world, stage_rng
 
 DAYS = 10
-FRAUD_RATE = 0.2
+VICTIM_RATE = 0.2
 
 
 class Month(NamedTuple):
@@ -40,7 +40,7 @@ def month() -> Month:
 @pytest.fixture(scope="module")
 def injected(month: Month) -> Injected:
     payments, labels = inject_fraud(
-        stage_rng(42, "fraud"), month.world, month.honest, month.profiles, FRAUD_RATE, START, DAYS
+        stage_rng(42, "fraud"), month.world, month.honest, month.profiles, VICTIM_RATE, START, DAYS
     )
     by_id = {p.id: p for p in payments}
     episodes: dict[tuple[FraudScenario, UUID], list[Payment]] = defaultdict(list)
@@ -140,7 +140,7 @@ def test_money_mule_cashes_out_incoming(month: Month, injected: Injected) -> Non
         assert all(p.device_id == devices[p.client_id] for p in episode)
 
 
-def test_fraud_rate_sets_victim_share(month: Month) -> None:
+def test_victim_rate_sets_victim_share(month: Month) -> None:
     _, labels = inject_fraud(
         stage_rng(1, "fraud"), month.world, month.honest, month.profiles, 0.1, START, DAYS
     )

@@ -11,7 +11,7 @@ from generator.world import build_world, stage_rng
 SEED = 42
 N_CLIENTS = 1000
 DAYS = 30
-FRAUD_RATE = 0.01
+VICTIM_RATE = 0.01
 HISTORY = 5
 
 
@@ -65,7 +65,7 @@ def main() -> None:
     world = build_world(SEED, N_CLIENTS)
     honest, profiles = generate_payments(stage_rng(SEED, "payments"), world, START, DAYS)
     payments, labels = inject_fraud(
-        stage_rng(SEED, "fraud"), world, honest, profiles, FRAUD_RATE, START, DAYS
+        stage_rng(SEED, "fraud"), world, honest, profiles, VICTIM_RATE, START, DAYS
     )
     print(summary(payments, labels))
     present = set(episodes_by_scenario(labels))
