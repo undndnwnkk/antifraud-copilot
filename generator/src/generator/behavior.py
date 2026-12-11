@@ -27,6 +27,7 @@ SALARY_RUBLES = (40_000, 150_000)
 SALARY_HOURS = (9, 18)
 TRANSFERS_IN_PER_DAY = (0.03, 0.3)
 TRANSFER_IN_RUBLES = 1_500
+ONE_OFF_SENDER_SHARE = 0.23
 
 _MCC_CODES: list[str] = list(MCC)
 _MCC_WEIGHTS: list[int] = [info.weight for info in MCC.values()]
@@ -172,7 +173,10 @@ def generate_payments(
                 ts = local_to_utc(start, day, hour, rnd.randint(0, 59), client.timezone)
                 amount = max(100, round(TRANSFER_IN_RUBLES * 100 * rnd.lognormvariate(0, 0.7)))
                 channel = rnd.choice(home_by_mcc[P2P_MCC])
-                sender = rnd.choice(profile.friends)
+                if rnd.random() < ONE_OFF_SENDER_SHARE:
+                    sender = new_uuid(rnd)
+                else:
+                    sender = rnd.choice(profile.friends)
                 card = rnd.choice(client_cards)
                 day_payments.append(transfer_in(rnd, client, card, channel, sender, amount, ts))
 

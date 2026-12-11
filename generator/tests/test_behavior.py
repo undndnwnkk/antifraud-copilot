@@ -183,15 +183,25 @@ def test_every_client_gets_salary(month: Month) -> None:
     assert salaries == {c.id for c in month.world.clients}
 
 
-def test_honest_transfers_involve_known_people(month: Month) -> None:
+def test_honest_counterparties(month: Month) -> None:
     for p in month.payments:
         profile = month.profiles[p.client_id]
         if p.operation is Operation.TRANSFER_IN:
-            assert p.counterparty_id in {*profile.friends, profile.employer_id}
+            assert p.counterparty_id is not None
         elif p.operation is Operation.TRANSFER_OUT:
             assert p.counterparty_id in profile.friends
         else:
             assert p.counterparty_id is None
+
+
+def test_some_honest_incoming_from_strangers(month: Month) -> None:
+    incoming = [p for p in month.payments if p.operation is Operation.TRANSFER_IN]
+    known = {
+        c.id: {*month.profiles[c.id].friends, month.profiles[c.id].employer_id}
+        for c in month.world.clients
+    }
+    strangers = sum(p.counterparty_id not in known[p.client_id] for p in incoming)
+    assert 0.15 <= strangers / len(incoming) <= 0.20
 
 
 def test_histograms_count_every_payment(world: World, payments: list[Payment]) -> None:
