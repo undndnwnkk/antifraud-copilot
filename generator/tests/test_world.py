@@ -6,7 +6,7 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from generator.catalog import HOME_CITIES, HOME_COUNTRY, MCC
+from generator.catalog import CASH_OUT_MCCS, HOME_CITIES, HOME_COUNTRY, MCC
 from generator.models import Card
 from generator.world import build_world
 
@@ -40,7 +40,13 @@ def test_every_client_has_one_to_three_cards() -> None:
 
 
 @pytest.mark.parametrize(
-    ("n_clients", "n_merchants"), [(1, len(MCC)), (100, len(MCC)), (1000, 50), (2000, 100)]
+    ("n_clients", "n_merchants"),
+    [
+        (1, len(MCC) + len(CASH_OUT_MCCS)),
+        (100, len(MCC) + len(CASH_OUT_MCCS)),
+        (1000, 50),
+        (2000, 100),
+    ],
 )
 def test_merchant_count(n_clients: int, n_merchants: int) -> None:
     assert len(build_world(42, n_clients).merchants) == n_merchants
@@ -72,3 +78,9 @@ def test_every_mcc_has_home_merchant() -> None:
     world = build_world(42, 1)
     home = {m.mcc for m in world.merchants if m.country == HOME_COUNTRY}
     assert home == set(MCC)
+
+
+def test_cash_out_merchants_exist_abroad() -> None:
+    world = build_world(42, 1)
+    abroad = {m.mcc for m in world.merchants if m.country != HOME_COUNTRY}
+    assert set(CASH_OUT_MCCS) <= abroad

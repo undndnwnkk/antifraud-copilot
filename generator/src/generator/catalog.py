@@ -64,6 +64,8 @@ COUNTRY_WEIGHTS: dict[str, int] = {
 
 HOME_COUNTRY = "RU"
 
+CASH_OUT_MCCS: tuple[str, ...] = ("6011", "6051")
+
 
 class City(NamedTuple):
     timezone: str

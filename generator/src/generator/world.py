@@ -4,6 +4,7 @@ from uuid import UUID
 
 from generator.catalog import (
     CARD_LIMITS_KOPECKS,
+    CASH_OUT_MCCS,
     COUNTRY_WEIGHTS,
     DEVICE_WEIGHTS,
     HOME_CITIES,
@@ -18,6 +19,7 @@ CLIENTS_PER_MERCHANT = 20
 
 _MCC_WEIGHTS: dict[str, int] = {code: info.weight for code, info in MCC.items()}
 _CITY_WEIGHTS: dict[str, int] = {name: city.weight for name, city in HOME_CITIES.items()}
+_ABROAD_WEIGHTS: dict[str, int] = {c: w for c, w in COUNTRY_WEIGHTS.items() if c != HOME_COUNTRY}
 
 
 def build_world(seed: int, n_clients: int) -> World:
@@ -42,15 +44,18 @@ def build_world(seed: int, n_clients: int) -> World:
 
 
 def _make_merchants(rnd: random.Random, n_clients: int) -> list[Merchant]:
-    n_extra = max(0, n_clients // CLIENTS_PER_MERCHANT - len(MCC))
+    n_extra = max(0, n_clients // CLIENTS_PER_MERCHANT - len(MCC) - len(CASH_OUT_MCCS))
     home = [_make_merchant(rnd, mcc, HOME_COUNTRY) for mcc in MCC]
+    abroad = [
+        _make_merchant(rnd, mcc, _weighted_choice(rnd, _ABROAD_WEIGHTS)) for mcc in CASH_OUT_MCCS
+    ]
     extra = [
         _make_merchant(
             rnd, _weighted_choice(rnd, _MCC_WEIGHTS), _weighted_choice(rnd, COUNTRY_WEIGHTS)
         )
         for _ in range(n_extra)
     ]
-    return home + extra
+    return home + abroad + extra
 
 
 def _make_merchant(rnd: random.Random, mcc: str, country: str) -> Merchant:
