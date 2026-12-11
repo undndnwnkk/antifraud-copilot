@@ -69,3 +69,18 @@ class Payment(BaseModel):
     currency: str
     country: str
     mcc: str
+
+
+class FraudScenario(StrEnum):
+    CARD_TESTING = "card_testing"
+    ATO = "ato"
+    MONEY_MULE = "money_mule"
+
+
+class FraudLabel(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    payment_id: UUID
+    scenario: FraudScenario
+    case_id: UUID
+    client_id: UUID
