@@ -11,7 +11,7 @@ from generator.behavior import ClientProfile, generate_payments
 from generator.catalog import HOME_COUNTRY
 from generator.clock import START, window_end
 from generator.fraud_report import episodes_by_scenario, summary
-from generator.models import FraudLabel, FraudScenario, Payment, World
+from generator.models import FraudLabel, FraudScenario, Operation, Payment, World
 from generator.scenarios import inject_fraud
 from generator.world import build_world, stage_rng
 
@@ -98,7 +98,17 @@ def test_amounts_positive_int_within_card_limit(month: Month, injected: Injected
     limits = {c.id: c.limit_kopecks for c in month.world.cards}
     for p in injected.payments:
         assert type(p.amount_kopecks) is int
-        assert 0 < p.amount_kopecks < limits[p.card_id]
+        assert p.amount_kopecks > 0
+        if p.operation is not Operation.TRANSFER_IN:
+            assert p.amount_kopecks < limits[p.card_id]
+
+
+def test_incoming_transfer_is_not_a_fraud_marker(injected: Injected) -> None:
+    fraud_ids = {label.payment_id for label in injected.labels}
+    incoming = [p for p in injected.payments if p.operation is Operation.TRANSFER_IN]
+    fraud_incoming = [p for p in incoming if p.id in fraud_ids]
+    assert fraud_incoming
+    assert len(fraud_incoming) < len(incoming) * 0.1
 
 
 def test_ato_uses_unknown_device_at_night(month: Month, injected: Injected) -> None:
@@ -111,6 +121,11 @@ def test_ato_uses_unknown_device_at_night(month: Month, injected: Injected) -> N
         first = episode[0].ts.astimezone(ZoneInfo(timezones[episode[0].client_id]))
         assert 2 <= first.hour <= 5
         assert all(p.mcc in {"4829", "6051"} for p in episode)
+        transfers = [p for p in episode if p.operation is Operation.TRANSFER_OUT]
+        assert all(p.mcc == "4829" for p in transfers)
+        assert len({p.counterparty_id for p in transfers}) <= 1
+        friends = month.profiles[episode[0].client_id].friends
+        assert all(p.counterparty_id not in friends for p in transfers)
 
 
 def test_card_testing_ends_with_largest_payment(month: Month, injected: Injected) -> None:
@@ -130,15 +145,23 @@ def test_card_testing_ends_with_largest_payment(month: Month, injected: Injected
 def test_money_mule_cashes_out_incoming(month: Month, injected: Injected) -> None:
     devices = {c.id: c.device_id for c in month.world.clients}
     for episode in _episodes(injected, FraudScenario.MONEY_MULE):
-        incoming, *outs = episode
-        assert incoming.mcc == "4829"
+        incoming = [p for p in episode if p.operation is Operation.TRANSFER_IN]
+        outs = [p for p in episode if p.operation is not Operation.TRANSFER_IN]
+        assert episode[: len(incoming)] == incoming
+        assert 2 <= len(incoming) <= 5
         assert 3 <= len(outs) <= 6
-        assert sum(p.amount_kopecks for p in outs) == incoming.amount_kopecks
+        profile = month.profiles[episode[0].client_id]
+        senders = {p.counterparty_id for p in incoming}
+        assert len(senders) == len(incoming)
+        assert senders.isdisjoint({*profile.friends, profile.employer_id})
+        assert all(p.device_id is None and p.mcc == "4829" for p in incoming)
+        assert sum(p.amount_kopecks for p in outs) == sum(p.amount_kopecks for p in incoming)
         assert all(p.mcc in {"6011", "6051"} for p in outs)
+        assert all(p.operation is Operation.CASH_WITHDRAWAL for p in outs if p.mcc == "6011")
         assert any(p.country != HOME_COUNTRY for p in outs)
         assert all(p.mcc == "6051" for p in outs if p.country != HOME_COUNTRY)
-        assert outs[-1].ts - incoming.ts <= timedelta(hours=2)
-        assert all(p.device_id == devices[p.client_id] for p in episode)
+        assert outs[-1].ts - incoming[-1].ts <= timedelta(hours=2)
+        assert all(p.device_id == devices[p.client_id] for p in outs)
 
 
 def test_victim_rate_sets_victim_share(month: Month) -> None:

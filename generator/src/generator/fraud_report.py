@@ -1,5 +1,6 @@
 from collections import Counter
 from collections.abc import Sequence
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from generator.behavior import generate_payments
@@ -53,8 +54,16 @@ def episode_report(
 def _row(payment: Payment, zone: ZoneInfo) -> str:
     ts = payment.ts.astimezone(zone)
     rubles = _thousands(payment.amount_kopecks // 100)
-    device = str(payment.device_id)[:8]
-    return f"  {ts:%m-%d %H:%M:%S} {rubles:>9} ₽  {payment.mcc}  {payment.country}  {device}"
+    device = _short(payment.device_id)
+    party = _short(payment.counterparty_id)
+    return (
+        f"  {ts:%m-%d %H:%M:%S} {payment.operation:<15} {rubles:>9} ₽  "
+        f"{payment.mcc}  {payment.country}  dev {device}  party {party}"
+    )
+
+
+def _short(value: UUID | None) -> str:
+    return str(value)[:8] if value else "-" * 8
 
 
 def _thousands(value: int) -> str:

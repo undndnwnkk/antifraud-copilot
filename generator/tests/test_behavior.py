@@ -9,10 +9,10 @@ from uuid import UUID
 
 import pytest
 
-from generator.behavior import ClientProfile, generate_payments
+from generator.behavior import ClientProfile, generate_payments, outgoing_operation
 from generator.catalog import HOME_COUNTRY
 from generator.clock import START, window_end
-from generator.models import Payment, World
+from generator.models import Operation, Payment, World
 from generator.stats import abroad_share, amount_histogram, hour_histogram, local_hour
 from generator.world import build_world
 
@@ -89,6 +89,8 @@ def test_payment_has_no_fraud_label() -> None:
         "card_id",
         "merchant_id",
         "device_id",
+        "operation",
+        "counterparty_id",
         "amount_kopecks",
         "currency",
         "country",
@@ -103,7 +105,8 @@ def test_payment_links_are_consistent(world: World, payments: list[Payment]) -> 
     for p in payments:
         merchant = merchants[p.merchant_id]
         assert card_owner[p.card_id] == p.client_id
-        assert clients[p.client_id].device_id == p.device_id
+        incoming = p.operation is Operation.TRANSFER_IN
+        assert p.device_id == (None if incoming else clients[p.client_id].device_id)
         assert (p.country, p.mcc) == (merchant.country, merchant.mcc)
 
 
@@ -116,6 +119,8 @@ def test_profiles_within_bounds(world: World) -> None:
         assert 1 <= len(set(profile.fav_merchants)) == len(profile.fav_merchants) <= 15
         assert 0.5 <= profile.amount_scale <= 2
         assert 0 <= profile.active_hours[0] < profile.active_hours[1] <= 23
+        assert 3 <= len(set(profile.friends)) == len(profile.friends) <= 8
+        assert profile.salary_kopecks > 0
 
 
 def test_most_clients_pay_one_to_two_times_a_day(world: World) -> None:
@@ -125,7 +130,11 @@ def test_most_clients_pay_one_to_two_times_a_day(world: World) -> None:
 
 
 def test_home_payments_follow_profile(month: Month) -> None:
-    home = [p for p in month.payments if p.country == HOME_COUNTRY]
+    home = [
+        p
+        for p in month.payments
+        if p.country == HOME_COUNTRY and p.operation is not Operation.TRANSFER_IN
+    ]
     from_fav = sum(p.merchant_id in month.profiles[p.client_id].fav_merchants for p in home)
     assert all(p.mcc in month.profiles[p.client_id].fav_mccs for p in home)
     assert from_fav / len(home) >= 0.75
@@ -152,7 +161,37 @@ def test_daily_count_varies(month: Month) -> None:
 
 def test_amount_below_card_limit(month: Month) -> None:
     limits = {c.id: c.limit_kopecks for c in month.world.cards}
-    assert all(p.amount_kopecks < limits[p.card_id] for p in month.payments)
+    spending = [p for p in month.payments if p.operation is not Operation.TRANSFER_IN]
+    assert all(p.amount_kopecks < limits[p.card_id] for p in spending)
+
+
+def test_outgoing_operation_follows_mcc(month: Month) -> None:
+    for p in month.payments:
+        if p.operation is not Operation.TRANSFER_IN:
+            assert p.operation is outgoing_operation(p.mcc)
+    assert {p.operation for p in month.payments} == set(Operation)
+
+
+def test_every_client_gets_salary(month: Month) -> None:
+    salaries = {
+        p.client_id
+        for p in month.payments
+        if p.operation is Operation.TRANSFER_IN
+        and p.counterparty_id == month.profiles[p.client_id].employer_id
+        and p.amount_kopecks == month.profiles[p.client_id].salary_kopecks
+    }
+    assert salaries == {c.id for c in month.world.clients}
+
+
+def test_honest_transfers_involve_known_people(month: Month) -> None:
+    for p in month.payments:
+        profile = month.profiles[p.client_id]
+        if p.operation is Operation.TRANSFER_IN:
+            assert p.counterparty_id in {*profile.friends, profile.employer_id}
+        elif p.operation is Operation.TRANSFER_OUT:
+            assert p.counterparty_id in profile.friends
+        else:
+            assert p.counterparty_id is None
 
 
 def test_histograms_count_every_payment(world: World, payments: list[Payment]) -> None:

@@ -56,6 +56,13 @@ class World(BaseModel):
     devices: tuple[Device, ...]
 
 
+class Operation(StrEnum):
+    PURCHASE = "purchase"
+    TRANSFER_IN = "transfer_in"
+    TRANSFER_OUT = "transfer_out"
+    CASH_WITHDRAWAL = "cash_withdrawal"
+
+
 class Payment(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -64,7 +71,9 @@ class Payment(BaseModel):
     client_id: UUID
     card_id: UUID
     merchant_id: UUID
-    device_id: UUID
+    device_id: UUID | None
+    operation: Operation
+    counterparty_id: UUID | None
     amount_kopecks: StrictInt = Field(gt=0)
     currency: str
     country: str

@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from generator.behavior import generate_payments
 from generator.catalog import COUNTRY_TIMEZONES, HOME_COUNTRY
 from generator.clock import START
-from generator.models import Payment, World
+from generator.models import Operation, Payment, World
 from generator.world import build_world, stage_rng
 
 SEED = 42
@@ -65,11 +65,13 @@ def main() -> None:
     elapsed = time.perf_counter() - started
     print(f"{len(payments)} payments for {N_CLIENTS} clients x {DAYS} days in {elapsed:.2f} s")
     print()
+    spending = [p for p in payments if p.operation is not Operation.TRANSFER_IN]
     print(f"abroad: {abroad_share(payments):.1%}")
+    print(f"incoming transfers: {len(payments) - len(spending)}")
     print()
     print(render("local hour", hour_histogram(payments, world)))
     print()
-    print(render("amount, RUB", amount_histogram(payments)))
+    print(render("spending amount, RUB", amount_histogram(spending)))
 
 
 if __name__ == "__main__":

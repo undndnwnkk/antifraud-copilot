@@ -4,7 +4,14 @@ from datetime import datetime, timedelta
 from typing import NamedTuple
 from uuid import UUID
 
-from generator.behavior import CURRENCY, ClientProfile, group_by
+from generator.behavior import (
+    CURRENCY,
+    P2P_MCC,
+    ClientProfile,
+    group_by,
+    outgoing_operation,
+    transfer_in,
+)
 from generator.catalog import HOME_COUNTRY, MCC
 from generator.clock import local_to_utc
 from generator.models import Card, Client, FraudLabel, FraudScenario, Merchant, Payment, World
@@ -35,6 +42,7 @@ def make_fraud_payment(
     device_id: UUID,
     amount_kopecks: int,
     ts: datetime,
+    counterparty_id: UUID | None = None,
 ) -> Payment:
     return Payment(
         id=new_uuid(rnd),
@@ -43,6 +51,8 @@ def make_fraud_payment(
         card_id=card.id,
         merchant_id=merchant.id,
         device_id=device_id,
+        operation=outgoing_operation(merchant.mcc),
+        counterparty_id=counterparty_id,
         amount_kopecks=amount_kopecks,
         currency=CURRENCY,
         country=merchant.country,
@@ -95,6 +105,7 @@ def ato(
     payments: list[Payment] = []
     fraud_time = local_to_utc(start, day, rnd.randint(2, 5), rnd.randint(0, 59), client.timezone)
     device_id = new_uuid(rnd)
+    drop_account = new_uuid(rnd)
     card = _roomiest_card(index, client)
 
     n = rnd.randint(2, 4)
@@ -108,7 +119,10 @@ def ato(
         amount = round(avg_check * rnd.uniform(10, 30))
         if amount > _headroom_rubles(card) * 100:
             amount = round(card.limit_kopecks * rnd.uniform(0.5, 0.95))
-        payment = make_fraud_payment(rnd, client, card, merchant, device_id, amount, fraud_time)
+        recipient = drop_account if merchant.mcc == P2P_MCC else None
+        payment = make_fraud_payment(
+            rnd, client, card, merchant, device_id, amount, fraud_time, recipient
+        )
         payments.append(payment)
         fraud_time += timedelta(minutes=rnd.randint(2, 10))
 
@@ -125,38 +139,41 @@ def money_mule(
 ) -> list[Payment]:
     card = _roomiest_card(index, client)
     hour = rnd.randint(profile.active_hours[0], profile.active_hours[1])
-    incoming_time = local_to_utc(start, day, hour, rnd.randint(0, 59), client.timezone)
-
-    p2p = [m for m in merchants_by_category(index, "p2p_transfer") if m.country == HOME_COUNTRY]
-    headroom = _headroom_rubles(card)
-    amount = rnd.randint(min(50_000, headroom), min(300_000, headroom)) * 100
-    incoming = make_fraud_payment(
-        rnd, client, card, rnd.choice(p2p), client.device_id, amount, incoming_time
-    )
-    real_amount = incoming.amount_kopecks
-
-    cash_out = merchants_by_category(index, "atm", "crypto")
-    home_out = [m for m in cash_out if m.country == HOME_COUNTRY]
-    abroad_out = [m for m in cash_out if m.country != HOME_COUNTRY and m.mcc != "6011"]
+    cur_time = local_to_utc(start, day, hour, rnd.randint(0, 59), client.timezone)
 
     k = rnd.randint(3, 6)
     n_abroad = rnd.randint(1, k - 1)
+    cap = _headroom_rubles(card) * k * 6 // 10
+    total = rnd.randint(min(60_000, cap), min(400_000, cap)) * 100
 
-    weights = [rnd.uniform(0.5, 1.5) for _ in range(k)]
-    total_weight = sum(weights)
-    parts = [round(real_amount * w / total_weight) for w in weights[:-1]]
-    parts.append(real_amount - sum(parts))
+    p2p = [m for m in merchants_by_category(index, "p2p_transfer") if m.country == HOME_COUNTRY]
+    payments: list[Payment] = []
+    for i, part in enumerate(_split(rnd, total, rnd.randint(2, 5), (0.5, 1.5))):
+        if i:
+            cur_time += timedelta(minutes=rnd.randint(5, 30))
+        payments.append(
+            transfer_in(rnd, client, card, rnd.choice(p2p), new_uuid(rnd), part, cur_time)
+        )
 
-    payments = [incoming]
-    cur_time = incoming_time
-    for i in range(k):
+    home_out = [
+        m for m in merchants_by_category(index, "atm", "crypto") if m.country == HOME_COUNTRY
+    ]
+    abroad_out = [m for m in merchants_by_category(index, "crypto") if m.country != HOME_COUNTRY]
+    for i, part in enumerate(_split(rnd, total, k, (0.8, 1.2))):
         cur_time += timedelta(minutes=rnd.randint(10, 20))
         merchant = rnd.choice(abroad_out if i >= k - n_abroad else home_out)
         payments.append(
-            make_fraud_payment(rnd, client, card, merchant, client.device_id, parts[i], cur_time)
+            make_fraud_payment(rnd, client, card, merchant, client.device_id, part, cur_time)
         )
 
     return payments
+
+
+def _split(rnd: random.Random, total: int, parts: int, spread: tuple[float, float]) -> list[int]:
+    weights = [rnd.uniform(*spread) for _ in range(parts)]
+    weight_sum = sum(weights)
+    shares = [round(total * w / weight_sum) for w in weights[:-1]]
+    return [*shares, total - sum(shares)]
 
 
 def _roomiest_card(index: WorldIndex, client: Client) -> Card:
