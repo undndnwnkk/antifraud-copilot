@@ -1,31 +1,30 @@
 import random
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from typing import NamedTuple
 from uuid import UUID
 
-from generator.behavior import CURRENCY, ClientProfile
+from generator.behavior import CURRENCY, ClientProfile, group_by
 from generator.catalog import HOME_COUNTRY, MCC
 from generator.clock import local_to_utc
 from generator.models import Card, Client, FraudLabel, FraudScenario, Merchant, Payment, World
 from generator.world import new_uuid
 
 
-def merchants_by_category(world: World, category: str) -> list[Merchant]:
-    merchants = []
-    for m in world.merchants:
-        if MCC[m.mcc].category == category:
-            merchants.append(m)
-
-    return merchants
+class WorldIndex(NamedTuple):
+    cards_by_client: dict[UUID, list[Card]]
+    merchants_by_category: dict[str, list[Merchant]]
 
 
-def client_cards(world: World, client: Client) -> list[Card]:
-    cards = []
-    for ca in world.cards:
-        if ca.client_id == client.id:
-            cards.append(ca)
+def index_world(world: World) -> WorldIndex:
+    return WorldIndex(
+        cards_by_client=group_by(world.cards, lambda c: c.client_id),
+        merchants_by_category=group_by(world.merchants, lambda m: MCC[m.mcc].category),
+    )
 
-    return cards
+
+def merchants_by_category(index: WorldIndex, *categories: str) -> list[Merchant]:
+    return [m for category in categories for m in index.merchants_by_category.get(category, [])]
 
 
 def make_fraud_payment(
@@ -55,19 +54,17 @@ def card_testing(
     rnd: random.Random,
     client: Client,
     profile: ClientProfile,
-    world: World,
+    index: WorldIndex,
     start: datetime,
     day: int,
 ) -> list[Payment]:
     fraud_time = local_to_utc(
         start, day, rnd.randint(0, 5), rnd.randint(0, 59), timezone=client.timezone
     )
-    card = rnd.choice(client_cards(world, client))
+    card = rnd.choice(index.cards_by_client[client.id])
     device_id = new_uuid(rnd)
-    merchants_for_start = merchants_by_category(world, "subscriptions") + merchants_by_category(
-        world, "games"
-    )
-    merchants_for_final = merchants_by_category(world, "electronics")
+    merchants_for_start = merchants_by_category(index, "subscriptions", "games")
+    merchants_for_final = merchants_by_category(index, "electronics")
 
     n = rnd.randint(5, 15)
     cur_time = fraud_time
@@ -91,19 +88,17 @@ def ato(
     rnd: random.Random,
     client: Client,
     profile: ClientProfile,
-    world: World,
+    index: WorldIndex,
     start: datetime,
     day: int,
 ) -> list[Payment]:
     payments: list[Payment] = []
     fraud_time = local_to_utc(start, day, rnd.randint(2, 5), rnd.randint(0, 59), client.timezone)
     device_id = new_uuid(rnd)
-    card = rnd.choice(client_cards(world, client))
+    card = rnd.choice(index.cards_by_client[client.id])
 
     n = rnd.randint(2, 4)
-    merchants = merchants_by_category(world, "p2p_transfer") + merchants_by_category(
-        world, "crypto"
-    )
+    merchants = merchants_by_category(index, "p2p_transfer", "crypto")
 
     fav_checks = [MCC[mcc].avg_check_kopecks for mcc in profile.fav_mccs]
     avg_check = sum(fav_checks) / len(fav_checks) * profile.amount_scale
@@ -124,22 +119,22 @@ def money_mule(
     rnd: random.Random,
     client: Client,
     profile: ClientProfile,
-    world: World,
+    index: WorldIndex,
     start: datetime,
     day: int,
 ) -> list[Payment]:
-    card = rnd.choice(client_cards(world, client))
+    card = rnd.choice(index.cards_by_client[client.id])
     hour = rnd.randint(profile.active_hours[0], profile.active_hours[1])
     incoming_time = local_to_utc(start, day, hour, rnd.randint(0, 59), client.timezone)
 
-    p2p = [m for m in merchants_by_category(world, "p2p_transfer") if m.country == HOME_COUNTRY]
+    p2p = [m for m in merchants_by_category(index, "p2p_transfer") if m.country == HOME_COUNTRY]
     amount = rnd.randint(50_000, 300_000) * 100
     incoming = make_fraud_payment(
         rnd, client, card, rnd.choice(p2p), client.device_id, amount, incoming_time
     )
     real_amount = incoming.amount_kopecks
 
-    cash_out = merchants_by_category(world, "atm") + merchants_by_category(world, "crypto")
+    cash_out = merchants_by_category(index, "atm", "crypto")
     home_out = [m for m in cash_out if m.country == HOME_COUNTRY]
     abroad_out = [m for m in cash_out if m.country != HOME_COUNTRY]
 
@@ -163,7 +158,9 @@ def money_mule(
     return payments
 
 
-ScenarioFn = Callable[[random.Random, Client, ClientProfile, World, datetime, int], list[Payment]]
+ScenarioFn = Callable[
+    [random.Random, Client, ClientProfile, WorldIndex, datetime, int], list[Payment]
+]
 
 SCENARIO_WEIGHTS: dict[FraudScenario, int] = {
     FraudScenario.CARD_TESTING: 40,
@@ -188,6 +185,7 @@ def inject_fraud(
     days: int,
 ) -> tuple[list[Payment], list[FraudLabel]]:
     n = max(1, int(len(world.clients) * victim_rate))
+    index = index_world(world)
     victims = rnd.sample(world.clients, n)
 
     fraud_payments: list[Payment] = []
@@ -196,7 +194,7 @@ def inject_fraud(
     for victim in victims:
         scenario = rnd.choices(list(SCENARIO_WEIGHTS), weights=list(SCENARIO_WEIGHTS.values()))[0]
         day = rnd.randint(1, days - 2)
-        episode = SCENARIO_FUNCTIONS[scenario](rnd, victim, profiles[victim.id], world, start, day)
+        episode = SCENARIO_FUNCTIONS[scenario](rnd, victim, profiles[victim.id], index, start, day)
         case_id = new_uuid(rnd)
         labels.extend(
             FraudLabel(payment_id=p.id, scenario=scenario, case_id=case_id, client_id=victim.id)

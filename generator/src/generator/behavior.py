@@ -63,10 +63,11 @@ def generate_payments(
     rnd: random.Random, world: World, start: datetime, days: int
 ) -> tuple[list[Payment], dict[UUID, ClientProfile]]:
     end = window_end(start, days)
-    cards_by_client = _group(world.cards, lambda c: c.client_id)
+    cards_by_client = group_by(world.cards, lambda c: c.client_id)
     merchants_by_id = {m.id: m for m in world.merchants}
-    home_by_mcc = _group([m for m in world.merchants if m.country == HOME_COUNTRY], lambda m: m.mcc)
-    abroad_by_country = _group(
+    home = [m for m in world.merchants if m.country == HOME_COUNTRY]
+    home_by_mcc = group_by(home, lambda m: m.mcc)
+    abroad_by_country = group_by(
         [m for m in world.merchants if m.country != HOME_COUNTRY], lambda m: m.country
     )
     trip_weights = {c: w for c, w in COUNTRY_WEIGHTS.items() if c in abroad_by_country}
@@ -156,7 +157,7 @@ def _pick_hour(rnd: random.Random, profile: ClientProfile) -> int:
     return rnd.randint(first, last)
 
 
-def _group[T, K](items: Sequence[T], key: Callable[[T], K]) -> dict[K, list[T]]:
+def group_by[T, K](items: Sequence[T], key: Callable[[T], K]) -> dict[K, list[T]]:
     res: dict[K, list[T]] = {}
     for item in items:
         res.setdefault(key(item), []).append(item)
