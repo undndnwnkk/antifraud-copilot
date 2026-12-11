@@ -1,4 +1,3 @@
-import random
 import time
 from collections import Counter
 from collections.abc import Sequence
@@ -9,7 +8,7 @@ from generator.behavior import generate_payments
 from generator.catalog import COUNTRY_TIMEZONES, HOME_COUNTRY
 from generator.clock import START
 from generator.models import Payment, World
-from generator.world import build_world
+from generator.world import build_world, stage_rng
 
 SEED = 42
 N_CLIENTS = 1000
@@ -62,7 +61,7 @@ def _amount_bucket(rubles: int) -> int:
 def main() -> None:
     world = build_world(SEED, N_CLIENTS)
     started = time.perf_counter()
-    payments, _ = generate_payments(random.Random(SEED), world, START, DAYS)
+    payments, _ = generate_payments(stage_rng(SEED, "payments"), world, START, DAYS)
     elapsed = time.perf_counter() - started
     print(f"{len(payments)} payments for {N_CLIENTS} clients x {DAYS} days in {elapsed:.2f} s")
     print()

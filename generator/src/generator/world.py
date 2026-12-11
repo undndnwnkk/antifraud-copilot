@@ -88,6 +88,10 @@ def _make_card(rnd: random.Random, client_id: UUID) -> Card:
     )
 
 
+def stage_rng(seed: int, stage: str) -> random.Random:
+    return random.Random(f"{seed}:{stage}")
+
+
 def new_uuid(rnd: random.Random) -> UUID:
     return UUID(int=rnd.getrandbits(128))
 
