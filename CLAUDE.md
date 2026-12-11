@@ -1,0 +1,60 @@
+# CLAUDE.md
+
+Brief for AI assistants working in this repo. What the project is, architecture, quick start and ports: [README.md](README.md).
+
+## Repo layout
+
+- `cmd/<service>/` — `main.go` per Go service (`gateway`, `ingest`, `scoring`, `case-api`): config, wiring, run. Keep it thin.
+- `internal/<service>/` — business logic of each service (`caseapi`, `gateway`, `ingest`, `scoring`).
+- `internal/platform/` — shared building blocks: `health` (`/healthz`), `httpserver` (PORT config, graceful shutdown), `logging` (slog JSON).
+- `agent/` — Python AI agent (LangGraph + Claude Agent SDK) that investigates cases.
+- `generator/` — Python generator of synthetic payments.
+- `api/` — API contracts.
+- `deploy/compose/` — local infra (docker compose) and Postgres init scripts.
+- `scripts/` — dev scripts (`smoke.sh`).
+- `docs/` — design notes.
+- `bin/`, `.tools/` — build output and pinned tools, gitignored.
+
+## Commands
+
+```bash
+cp .env.example .env       # once, before anything else
+make build                 # all services into bin/; one service: make build-gateway
+make run-gateway           # run locally; other port: PORT=9000 make run-gateway
+make test                  # extra flags: GOTESTARGS="-race -v" make test
+make lint                  # golangci-lint (pinned in .tools/); make lint-fix, make fmt
+make up                    # infra, waits for healthy; make down / ps / logs S=kafka
+make smoke                 # end-to-end check of infra + gateway, needs make up
+make clean                 # stops infra and DELETES its volumes
+```
+
+## Conventions
+
+- **Money:** `int64` in kopecks (minor units). Never `float32`/`float64` for amounts, not even in tests or JSON.
+- **Errors:** wrap with context: `fmt.Errorf("load case %d: %w", id, err)`. Compare with `errors.Is` / `errors.As`, not `==`.
+- **Logging:** `log/slog` only, key-value pairs (`log.Info("case created", "case_id", id)`); no `fmt.Println` or `log.Printf`. Logger comes from `internal/platform/logging`.
+- **Context:** `ctx context.Context` is the first argument of anything that does I/O or may block. Pass the caller's ctx down; don't create `context.Background()` inside handlers.
+- **Imports:** goimports groups this module last (`github.com/undndnwnkk/antifraud-copilot/...`); `make fmt` does it.
+- **Commits:** Conventional Commits `type(scope): summary` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`). One logical change per commit. No `Co-Authored-By` or other AI attribution.
+
+## Never
+
+- Commit `.env`. New settings go to `.env.example` with a safe default, and are read from env in code.
+- Touch another owner's DB schema: `cases` belongs to case-api, `keycloak` to Keycloak. Only change tables of the service you work on, via its migrations.
+- Give the agent write access to ClickHouse: its tools are read-only SQL.
+- Let code approve or reject a case. Only a human analyst decides; the agent and scoring only suggest.
+
+## Gotchas
+
+- Do not set `PORT` in `.env`: every Go service reads it, they would all bind the same port. Defaults: gateway 8080, ingest 8081, scoring 8082, case-api 8083.
+- Postgres listens on host port **5433**, not 5432.
+- Kafka: from the host use `localhost:9092`; from containers `kafka:29092`.
+- The Postgres init script runs only on an empty volume. After changing DB credentials in `.env`: `make clean && make up`.
+
+## How to verify changes
+
+```bash
+make lint test smoke       # smoke needs make up first
+```
+
+All three must pass before you call a change done.
