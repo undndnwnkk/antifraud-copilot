@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -12,6 +11,8 @@ import (
 	"time"
 
 	"github.com/joho/godotenv"
+
+	"github.com/undndnwnkk/antifraud-copilot/internal/platform/health"
 )
 
 type Config struct {
@@ -40,12 +41,7 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(map[string]string{"status": "ok"}); err != nil {
-			slog.Error("error encoding", "error", err)
-		}
-	})
+	health.Register(mux)
 	srv := http.Server{
 		Addr:              cfg.Port,
 		Handler:           mux,
