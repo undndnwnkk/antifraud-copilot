@@ -15,7 +15,9 @@ TOOLS_DIR             := $(CURDIR)/.tools
 GOLANGCI_LINT_VERSION ?= v2.16.0
 GOLANGCI_LINT         := $(TOOLS_DIR)/golangci-lint-$(GOLANGCI_LINT_VERSION)
 
-COMPOSE_FILE ?= deploy/docker-compose.yml
+COMPOSE_FILE ?= deploy/compose/docker-compose.yml
+ENV_FILE     ?= .env
+COMPOSE      := docker compose --env-file $(ENV_FILE) -f $(COMPOSE_FILE)
 
 # Fails with a helpful message if $(1) is not a directory under cmd/.
 define require_service
@@ -25,7 +27,7 @@ define require_service
 	}
 endef
 
-.PHONY: help build test lint lint-fix fmt tidy up down clean
+.PHONY: help build test lint lint-fix fmt tidy up down ps logs clean clean-bin
 
 help: ## Show this help
 	@echo "Usage: make <target>"
@@ -72,15 +74,28 @@ $(GOLANGCI_LINT):
 	GOBIN=$(TOOLS_DIR) $(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 	@mv $(TOOLS_DIR)/golangci-lint $@
 
-## ---------- Local stack (stubs) ----------
+## ---------- Local infra (docker compose) ----------
 
-up: ## Start local stack via docker compose (not implemented yet)
-	@echo "TODO: docker compose -f $(COMPOSE_FILE) up -d --build"
+$(ENV_FILE):
+	@echo "error: $(ENV_FILE) not found; create it: cp .env.example $(ENV_FILE)" >&2
+	@exit 1
 
-down: ## Stop local stack (not implemented yet)
-	@echo "TODO: docker compose -f $(COMPOSE_FILE) down"
+up: $(ENV_FILE) ## Start infra (kafka, clickhouse, redis, postgres, keycloak) and wait until healthy
+	$(COMPOSE) up -d --wait
+
+down: ## Stop infra, keep data volumes
+	$(COMPOSE) down
+
+ps: ## Show infra containers and their health
+	$(COMPOSE) ps
+
+logs: ## Follow infra logs, e.g. make logs or make logs S=kafka
+	$(COMPOSE) logs -f --tail=100 $(S)
+
+clean: ## Stop infra and DELETE its data volumes
+	$(COMPOSE) down -v
 
 ## ---------- Housekeeping ----------
 
-clean: ## Remove build artifacts
+clean-bin: ## Remove build artifacts
 	rm -rf $(BIN_DIR)
