@@ -1,0 +1,53 @@
+import subprocess
+import sys
+from collections import Counter
+from uuid import UUID
+
+import pytest
+from pydantic import ValidationError
+
+from generator.models import Card
+from generator.world import build_world
+
+
+def test_same_seed_gives_same_world() -> None:
+    assert build_world(42, 500) == build_world(42, 500)
+
+
+def test_same_seed_gives_same_world_across_processes() -> None:
+    code = "from generator.world import build_world; print(build_world(42, 200).model_dump_json())"
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert result.stdout.strip() == build_world(42, 200).model_dump_json()
+
+
+def test_different_seeds_give_different_worlds() -> None:
+    assert build_world(1, 500) != build_world(2, 500)
+
+
+def test_every_card_has_existing_client() -> None:
+    world = build_world(42, 500)
+    client_ids = {client.id for client in world.clients}
+    assert all(card.client_id in client_ids for card in world.cards)
+
+
+def test_every_client_has_one_to_three_cards() -> None:
+    world = build_world(42, 500)
+    cards_per_client = Counter(card.client_id for card in world.cards)
+    assert all(1 <= cards_per_client[client.id] <= 3 for client in world.clients)
+
+
+@pytest.mark.parametrize(("n_clients", "n_merchants"), [(1, 1), (19, 1), (100, 5), (1000, 50)])
+def test_merchant_count(n_clients: int, n_merchants: int) -> None:
+    assert len(build_world(42, n_clients).merchants) == n_merchants
+
+
+def test_card_limits_are_int() -> None:
+    world = build_world(42, 500)
+    assert all(type(card.limit) is int for card in world.cards)
+
+
+def test_card_rejects_float_limit() -> None:
+    with pytest.raises(ValidationError):
+        Card(id=UUID(int=1), client_id=UUID(int=2), last4="1234", limit=100.0)

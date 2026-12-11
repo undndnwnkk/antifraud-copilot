@@ -1,0 +1,55 @@
+from datetime import date
+from enum import StrEnum
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
+
+
+class DeviceType(StrEnum):
+    IOS = "ios"
+    ANDROID = "android"
+    WEB = "web"
+
+
+class Device(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: UUID
+    type: DeviceType
+
+
+class Client(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: UUID
+    country: str
+    city: str
+    registration_date: date
+    device_id: UUID
+
+
+class Card(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: UUID
+    client_id: UUID
+    last4: str = Field(pattern=r"^\d{4}$")
+    limit: StrictInt = Field(gt=0)
+
+
+class Merchant(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: UUID
+    name: str
+    mcc: str = Field(pattern=r"^\d{4}$")
+    country: str
+
+
+class World(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    clients: tuple[Client, ...]
+    cards: tuple[Card, ...]
+    merchants: tuple[Merchant, ...]
+    devices: tuple[Device, ...]
