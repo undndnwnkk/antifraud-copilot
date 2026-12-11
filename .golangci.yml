@@ -1,0 +1,56 @@
+# golangci-lint v2 configuration.
+# Docs: https://golangci-lint.run/usage/configuration/
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  # standard = errcheck, govet, ineffassign, staticcheck, unused
+  default: standard
+  enable:
+    - bodyclose       # unclosed HTTP response bodies
+    - errorlint       # errors.Is / errors.As instead of == and type switches
+    - gocritic        # broad set of style/perf/bug checks
+    - gosec           # security issues
+    - misspell        # typos in comments and strings
+    - noctx           # HTTP requests / SQL queries without context
+    - nolintlint      # malformed or unexplained //nolint directives
+    - revive          # golint successor
+    - sloglint        # consistent log/slog usage
+    - unconvert       # redundant type conversions
+    - usestdlibvars   # http.MethodGet instead of "GET", etc.
+
+  settings:
+    errcheck:
+      check-type-assertions: true
+    misspell:
+      locale: US
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    sloglint:
+      no-mixed-args: true
+      kv-only: true
+
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters:
+          - errcheck
+          - gosec
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/undndnwnkk/antifraud-copilot
