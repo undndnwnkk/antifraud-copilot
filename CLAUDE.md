@@ -26,6 +26,8 @@ make lint                  # golangci-lint (pinned in .tools/); make lint-fix, m
 make up                    # infra, waits for healthy; make down / ps / logs S=kafka
 make smoke                 # end-to-end check of infra + gateway, needs make up
 make clean                 # stops infra and DELETES its volumes
+make py-lint py-test       # Python: ruff check + format check + mypy, pytest
+make py-fmt                # Python: ruff --fix + ruff format
 ```
 
 ## Conventions
@@ -36,6 +38,16 @@ make clean                 # stops infra and DELETES its volumes
 - **Context:** `ctx context.Context` is the first argument of anything that does I/O or may block. Pass the caller's ctx down; don't create `context.Background()` inside handlers.
 - **Imports:** goimports groups this module last (`github.com/undndnwnkk/antifraud-copilot/...`); `make fmt` does it.
 - **Commits:** Conventional Commits `type(scope): summary` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`). One logical change per commit. No `Co-Authored-By` or other AI attribution.
+
+## Python
+
+- **Tooling:** `uv` only, no pip/poetry. One uv project per component (`generator/`, later `agent/`), each with its own `pyproject.toml`, `uv.lock` (committed) and `.python-version`. Make targets use `uv run --directory <dir> ...`; no venv activation needed. Template for a new component: copy `generator/`.
+- **Layout:** src-layout (`src/<package>/`); the package is installed into `.venv`, so import it by name (`from generator import ...`), never via `src.` or relative paths to files.
+- **Python:** 3.12+ (`requires-python`, ruff `target-version`, mypy `python_version`).
+- **Lint & types:** ruff rules `E,F,I,B,UP`; `mypy --strict`. Type hints on every function, tests included.
+- **Models:** pydantic for data models (events, configs, DTOs), not dicts or bare dataclasses.
+- **Money:** `int` in kopecks, same as Go. Never `float` for amounts, not even in tests or JSON.
+- **Dependencies:** add only when used (`uv add <pkg>`, dev: `uv add --dev <pkg>`).
 
 ## Never
 

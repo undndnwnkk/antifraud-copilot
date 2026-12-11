@@ -15,6 +15,9 @@ TOOLS_DIR             := $(CURDIR)/.tools
 GOLANGCI_LINT_VERSION ?= v2.16.0
 GOLANGCI_LINT         := $(TOOLS_DIR)/golangci-lint-$(GOLANGCI_LINT_VERSION)
 
+PY_DIR ?= generator
+UV     := uv run --directory $(PY_DIR)
+
 COMPOSE_FILE ?= deploy/compose/docker-compose.yml
 ENV_FILE     ?= .env
 COMPOSE      := docker compose --env-file $(ENV_FILE) -f $(COMPOSE_FILE)
@@ -27,7 +30,8 @@ define require_service
 	}
 endef
 
-.PHONY: help build test lint lint-fix fmt tidy up down ps logs smoke clean clean-bin
+.PHONY: help build test lint lint-fix fmt tidy up down ps logs smoke clean clean-bin \
+	py-lint py-test py-fmt
 
 help: ## Show this help
 	@echo "Usage: make <target>"
@@ -73,6 +77,20 @@ $(GOLANGCI_LINT):
 	@mkdir -p $(TOOLS_DIR)
 	GOBIN=$(TOOLS_DIR) $(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 	@mv $(TOOLS_DIR)/golangci-lint $@
+
+## ---------- Python (uv, PY_DIR=generator) ----------
+
+py-lint: ## Lint Python: ruff check, ruff format --check, mypy
+	$(UV) ruff check
+	$(UV) ruff format --check
+	$(UV) mypy
+
+py-test: ## Run Python tests
+	$(UV) pytest
+
+py-fmt: ## Format Python and apply ruff auto-fixes
+	$(UV) ruff check --fix
+	$(UV) ruff format
 
 ## ---------- Local infra (docker compose) ----------
 
