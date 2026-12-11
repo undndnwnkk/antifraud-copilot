@@ -7,12 +7,12 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from generator.behavior import ClientProfile, generate_payments
+from generator.behavior import ClientProfile, generate_payments, make_profile
 from generator.catalog import HOME_COUNTRY
 from generator.clock import START, window_end
 from generator.fraud_report import episodes_by_scenario, summary
-from generator.models import FraudLabel, FraudScenario, Operation, Payment, World
-from generator.scenarios import inject_fraud
+from generator.models import Card, FraudLabel, FraudScenario, Operation, Payment, World
+from generator.scenarios import card_testing, index_world, inject_fraud
 from generator.world import build_world, stage_rng
 
 DAYS = 10
@@ -192,3 +192,14 @@ def test_ids_are_unique_across_stages(month: Month, injected: Injected) -> None:
     ids += [c.id for c in world.clients] + [c.id for c in world.cards]
     ids += [m.id for m in world.merchants] + [d.id for d in world.devices]
     assert len(ids) == len(set(ids))
+
+
+def test_card_testing_fits_small_card_limit(month: Month) -> None:
+    client = month.world.clients[0]
+    small = Card(id=UUID(int=1), client_id=client.id, last4="0001", limit_kopecks=15_000_00)
+    index = index_world(month.world)
+    index.cards_by_client[client.id] = [small]
+    rnd = stage_rng(1, "fraud")
+    profile = make_profile(rnd, client, month.world)
+    *probes, final = card_testing(rnd, client, profile, index, START, 3)
+    assert max(p.amount_kopecks for p in probes) < final.amount_kopecks < small.limit_kopecks

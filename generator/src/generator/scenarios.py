@@ -88,7 +88,8 @@ def card_testing(
         cur_time = cur_time + timedelta(seconds=rnd.randint(30, 90))
 
     merchant = rnd.choice(merchants_for_final)
-    amount = rnd.randint(20_000, min(80_000, _headroom_rubles(card))) * 100
+    headroom = _headroom_rubles(card)
+    amount = rnd.randint(min(20_000, headroom), min(80_000, headroom)) * 100
     payment = make_fraud_payment(rnd, client, card, merchant, device_id, amount, cur_time)
     payments.append(payment)
     return payments
