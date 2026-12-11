@@ -40,6 +40,7 @@ REDIS_KEY_SET=0
 GATEWAY_PID=""
 FAILED=0
 COMPOSE=(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE")
+KAFKA_IMAGE="$("${COMPOSE[@]}" config --images kafka)"
 
 if [[ -t 1 ]]; then
   GREEN=$'\e[32m' RED=$'\e[31m' RESET=$'\e[0m'
@@ -47,11 +48,18 @@ else
   GREEN="" RED="" RESET=""
 fi
 
-kafka_tool() {
+kafka_host() {
+  local tool="$1"
+  shift
+  timeout "$TIMEOUT" docker run --rm -i --network host --label "smoke-run=$RUN_ID" "$KAFKA_IMAGE" \
+    "/opt/kafka/bin/$tool" --bootstrap-server "localhost:$KAFKA_PORT" "$@"
+}
+
+kafka_internal() {
   local tool="$1"
   shift
   timeout "$TIMEOUT" "${COMPOSE[@]}" exec -T kafka \
-    "/opt/kafka/bin/$tool" --bootstrap-server "localhost:$KAFKA_PORT" "$@"
+    "/opt/kafka/bin/$tool" --bootstrap-server "localhost:29092" "$@"
 }
 
 redis_cli() {
@@ -69,11 +77,12 @@ stop_gateway() {
 
 cleanup() {
   stop_gateway
+  docker ps -aq --filter "label=smoke-run=$RUN_ID" | xargs -r docker rm -f >/dev/null 2>&1 || true
   if ((GROUP_CREATED)); then
-    kafka_tool kafka-consumer-groups.sh --delete --group "$GROUP" >/dev/null 2>&1 || true
+    kafka_internal kafka-consumer-groups.sh --delete --group "$GROUP" >/dev/null 2>&1 || true
   fi
   if ((TOPIC_CREATED)); then
-    kafka_tool kafka-topics.sh --delete --if-exists --topic "$TOPIC" >/dev/null 2>&1 || true
+    kafka_internal kafka-topics.sh --delete --if-exists --topic "$TOPIC" >/dev/null 2>&1 || true
   fi
   if ((REDIS_KEY_SET)); then
     redis_cli DEL "$REDIS_KEY" >/dev/null 2>&1 || true
@@ -98,19 +107,19 @@ check() {
 
 check_kafka() {
   local got
-  kafka_tool kafka-topics.sh --create --topic "$TOPIC" --partitions 1 --replication-factor 1 || return 1
+  kafka_host kafka-topics.sh --create --topic "$TOPIC" --partitions 1 --replication-factor 1 || return 1
   TOPIC_CREATED=1
-  printf '%s\n' "$MESSAGE" | kafka_tool kafka-console-producer.sh --topic "$TOPIC" || return 1
+  printf '%s\n' "$MESSAGE" | kafka_host kafka-console-producer.sh --topic "$TOPIC" || return 1
   GROUP_CREATED=1
-  got="$(kafka_tool kafka-console-consumer.sh --topic "$TOPIC" --group "$GROUP" --from-beginning \
+  got="$(kafka_host kafka-console-consumer.sh --topic "$TOPIC" --group "$GROUP" --from-beginning \
     --max-messages 1 --timeout-ms 15000)" || return 1
   if [[ "$got" != "$MESSAGE" ]]; then
     echo "consumed '$got', expected '$MESSAGE'"
     return 1
   fi
-  kafka_tool kafka-consumer-groups.sh --delete --group "$GROUP" || return 1
+  kafka_host kafka-consumer-groups.sh --delete --group "$GROUP" || return 1
   GROUP_CREATED=0
-  kafka_tool kafka-topics.sh --delete --topic "$TOPIC" || return 1
+  kafka_host kafka-topics.sh --delete --topic "$TOPIC" || return 1
   TOPIC_CREATED=0
 }
 
