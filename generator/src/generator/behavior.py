@@ -108,9 +108,12 @@ def _make_payment(
     client_cards: list[Card],
     ts: datetime,
 ) -> Payment:
-    card = rnd.choice(client_cards)
-    avg_check = MCC[merchant.mcc].avg_check_kopecks
-    amount = round(avg_check * profile.amount_scale * rnd.lognormvariate(0, 0.5))
+    avg_check = MCC[merchant.mcc].avg_check_kopecks * profile.amount_scale
+    max_limit = max(c.limit_kopecks for c in client_cards)
+    amount = max(1, round(avg_check * rnd.lognormvariate(0, 0.5)))
+    while amount >= max_limit:
+        amount = max(1, round(avg_check * rnd.lognormvariate(0, 0.5)))
+    card = rnd.choice([c for c in client_cards if c.limit_kopecks > amount])
     return Payment(
         id=new_uuid(rnd),
         ts=ts,
@@ -118,7 +121,7 @@ def _make_payment(
         card_id=card.id,
         merchant_id=merchant.id,
         device_id=client.device_id,
-        amount_kopecks=min(max(1, amount), card.limit_kopecks),
+        amount_kopecks=amount,
         currency=CURRENCY,
         country=merchant.country,
         mcc=merchant.mcc,

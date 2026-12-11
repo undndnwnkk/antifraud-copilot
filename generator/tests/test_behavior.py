@@ -150,9 +150,9 @@ def test_daily_count_varies(month: Month) -> None:
     assert sum(n for k, n in counts.items() if k >= 4) > 0
 
 
-def test_amount_within_card_limit(world: World, payments: list[Payment]) -> None:
-    limits = {c.id: c.limit_kopecks for c in world.cards}
-    assert all(p.amount_kopecks <= limits[p.card_id] for p in payments)
+def test_amount_below_card_limit(month: Month) -> None:
+    limits = {c.id: c.limit_kopecks for c in month.world.cards}
+    assert all(p.amount_kopecks < limits[p.card_id] for p in month.payments)
 
 
 def test_histograms_count_every_payment(world: World, payments: list[Payment]) -> None:

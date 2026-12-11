@@ -98,7 +98,7 @@ def test_amounts_positive_int_within_card_limit(month: Month, injected: Injected
     limits = {c.id: c.limit_kopecks for c in month.world.cards}
     for p in injected.payments:
         assert type(p.amount_kopecks) is int
-        assert 0 < p.amount_kopecks <= limits[p.card_id]
+        assert 0 < p.amount_kopecks < limits[p.card_id]
 
 
 def test_ato_uses_unknown_device_at_night(month: Month, injected: Injected) -> None:

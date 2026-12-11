@@ -43,7 +43,7 @@ def make_fraud_payment(
         card_id=card.id,
         merchant_id=merchant.id,
         device_id=device_id,
-        amount_kopecks=min(max(1, amount_kopecks), card.limit_kopecks),
+        amount_kopecks=amount_kopecks,
         currency=CURRENCY,
         country=merchant.country,
         mcc=merchant.mcc,
@@ -78,7 +78,7 @@ def card_testing(
         cur_time = cur_time + timedelta(seconds=rnd.randint(30, 90))
 
     merchant = rnd.choice(merchants_for_final)
-    amount = rnd.randint(20_000, 80_000) * 100
+    amount = rnd.randint(20_000, min(80_000, _headroom_rubles(card))) * 100
     payment = make_fraud_payment(rnd, client, card, merchant, device_id, amount, cur_time)
     payments.append(payment)
     return payments
@@ -95,7 +95,7 @@ def ato(
     payments: list[Payment] = []
     fraud_time = local_to_utc(start, day, rnd.randint(2, 5), rnd.randint(0, 59), client.timezone)
     device_id = new_uuid(rnd)
-    card = rnd.choice(index.cards_by_client[client.id])
+    card = _roomiest_card(index, client)
 
     n = rnd.randint(2, 4)
     merchants = merchants_by_category(index, "p2p_transfer", "crypto")
@@ -105,10 +105,10 @@ def ato(
 
     for _ in range(n):
         merchant = rnd.choice(merchants)
-        multiplier = rnd.randint(10, 30)
-        payment = make_fraud_payment(
-            rnd, client, card, merchant, device_id, round(avg_check * multiplier), fraud_time
-        )
+        amount = round(avg_check * rnd.uniform(10, 30))
+        if amount > _headroom_rubles(card) * 100:
+            amount = round(card.limit_kopecks * rnd.uniform(0.5, 0.95))
+        payment = make_fraud_payment(rnd, client, card, merchant, device_id, amount, fraud_time)
         payments.append(payment)
         fraud_time += timedelta(minutes=rnd.randint(2, 10))
 
@@ -123,12 +123,13 @@ def money_mule(
     start: datetime,
     day: int,
 ) -> list[Payment]:
-    card = rnd.choice(index.cards_by_client[client.id])
+    card = _roomiest_card(index, client)
     hour = rnd.randint(profile.active_hours[0], profile.active_hours[1])
     incoming_time = local_to_utc(start, day, hour, rnd.randint(0, 59), client.timezone)
 
     p2p = [m for m in merchants_by_category(index, "p2p_transfer") if m.country == HOME_COUNTRY]
-    amount = rnd.randint(50_000, 300_000) * 100
+    headroom = _headroom_rubles(card)
+    amount = rnd.randint(min(50_000, headroom), min(300_000, headroom)) * 100
     incoming = make_fraud_payment(
         rnd, client, card, rnd.choice(p2p), client.device_id, amount, incoming_time
     )
@@ -156,6 +157,14 @@ def money_mule(
         )
 
     return payments
+
+
+def _roomiest_card(index: WorldIndex, client: Client) -> Card:
+    return max(index.cards_by_client[client.id], key=lambda c: c.limit_kopecks)
+
+
+def _headroom_rubles(card: Card) -> int:
+    return card.limit_kopecks * 95 // 100 // 100
 
 
 ScenarioFn = Callable[
