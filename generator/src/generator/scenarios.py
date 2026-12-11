@@ -136,7 +136,7 @@ def money_mule(
 
     cash_out = merchants_by_category(index, "atm", "crypto")
     home_out = [m for m in cash_out if m.country == HOME_COUNTRY]
-    abroad_out = [m for m in cash_out if m.country != HOME_COUNTRY]
+    abroad_out = [m for m in cash_out if m.country != HOME_COUNTRY and m.mcc != "6011"]
 
     k = rnd.randint(3, 6)
     n_abroad = rnd.randint(1, k - 1)

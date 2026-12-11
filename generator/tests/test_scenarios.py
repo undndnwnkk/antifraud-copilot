@@ -136,6 +136,7 @@ def test_money_mule_cashes_out_incoming(month: Month, injected: Injected) -> Non
         assert sum(p.amount_kopecks for p in outs) == incoming.amount_kopecks
         assert all(p.mcc in {"6011", "6051"} for p in outs)
         assert any(p.country != HOME_COUNTRY for p in outs)
+        assert all(p.mcc == "6051" for p in outs if p.country != HOME_COUNTRY)
         assert outs[-1].ts - incoming.ts <= timedelta(hours=2)
         assert all(p.device_id == devices[p.client_id] for p in episode)
 
