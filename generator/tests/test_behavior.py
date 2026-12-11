@@ -1,17 +1,29 @@
 import random
 import subprocess
 import sys
+from collections import Counter
+from datetime import timedelta
 from itertools import pairwise
+from typing import NamedTuple
+from uuid import UUID
 
 import pytest
 
-from generator.behavior import generate_payments
+from generator.behavior import ClientProfile, generate_payments
+from generator.catalog import HOME_COUNTRY
 from generator.clock import START, window_end
 from generator.models import Payment, World
-from generator.stats import amount_histogram, hour_histogram
+from generator.stats import abroad_share, amount_histogram, hour_histogram, local_hour
 from generator.world import build_world
 
 DAYS = 7
+MONTH_DAYS = 30
+
+
+class Month(NamedTuple):
+    world: World
+    payments: list[Payment]
+    profiles: dict[UUID, ClientProfile]
 
 
 @pytest.fixture(scope="module")
@@ -22,6 +34,12 @@ def world() -> World:
 @pytest.fixture(scope="module")
 def payments(world: World) -> list[Payment]:
     return generate_payments(random.Random(42), world, START, DAYS)[0]
+
+
+@pytest.fixture(scope="module")
+def month() -> Month:
+    world = build_world(42, 1000)
+    return Month(world, *generate_payments(random.Random(42), world, START, MONTH_DAYS))
 
 
 def test_same_seed_gives_same_payments(world: World) -> None:
@@ -106,18 +124,37 @@ def test_most_clients_pay_one_to_two_times_a_day(world: World) -> None:
     assert typical > len(profiles) / 2
 
 
-def test_payments_follow_profile(world: World) -> None:
-    payments, profiles = generate_payments(random.Random(42), world, START, DAYS)
-    from_fav = sum(p.merchant_id in profiles[p.client_id].fav_merchants for p in payments)
-    assert all(p.mcc in profiles[p.client_id].fav_mccs for p in payments)
-    assert from_fav / len(payments) >= 0.75
+def test_home_payments_follow_profile(month: Month) -> None:
+    home = [p for p in month.payments if p.country == HOME_COUNTRY]
+    from_fav = sum(p.merchant_id in month.profiles[p.client_id].fav_merchants for p in home)
+    assert all(p.mcc in month.profiles[p.client_id].fav_mccs for p in home)
+    assert from_fav / len(home) >= 0.75
 
 
-def test_few_payments_at_night(payments: list[Payment]) -> None:
-    night = sum(p.ts.hour < 6 for p in payments)
-    assert 0 < night < len(payments) * 0.05
+def test_abroad_is_rare_trip(month: Month) -> None:
+    assert 0.02 <= abroad_share(month.payments) <= 0.05
 
 
-def test_histograms_count_every_payment(payments: list[Payment]) -> None:
-    assert sum(hour_histogram(payments).values()) == len(payments)
+def test_few_payments_at_local_night(month: Month) -> None:
+    timezones = {c.id: c.timezone for c in month.world.clients}
+    night = sum(local_hour(p, timezones[p.client_id]) < 6 for p in month.payments)
+    assert 0 < night < len(month.payments) * 0.05
+
+
+def test_daily_count_varies(month: Month) -> None:
+    per_day = Counter((p.client_id, p.ts.date()) for p in month.payments)
+    typical = [c for c, prof in month.profiles.items() if 1 <= prof.tx_per_day < 2]
+    days = [START.date() + timedelta(days=d) for d in range(1, MONTH_DAYS - 1)]
+    counts = Counter(per_day[(client, day)] for client in typical for day in days)
+    assert counts[0] > 0
+    assert sum(n for k, n in counts.items() if k >= 4) > 0
+
+
+def test_amount_within_card_limit(world: World, payments: list[Payment]) -> None:
+    limits = {c.id: c.limit_kopecks for c in world.cards}
+    assert all(p.amount_kopecks <= limits[p.card_id] for p in payments)
+
+
+def test_histograms_count_every_payment(world: World, payments: list[Payment]) -> None:
+    assert sum(hour_histogram(payments, world).values()) == len(payments)
     assert sum(amount_histogram(payments).values()) == len(payments)

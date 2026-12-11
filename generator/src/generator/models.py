@@ -24,6 +24,7 @@ class Client(BaseModel):
     id: UUID
     country: str
     city: str
+    timezone: str
     registration_date: date
     device_id: UUID
 

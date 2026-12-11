@@ -6,7 +6,7 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from generator.catalog import MCC
+from generator.catalog import HOME_CITIES, HOME_COUNTRY, MCC
 from generator.models import Card
 from generator.world import build_world
 
@@ -60,3 +60,15 @@ def test_card_limits_are_int() -> None:
 def test_card_rejects_float_limit() -> None:
     with pytest.raises(ValidationError):
         Card(id=UUID(int=1), client_id=UUID(int=2), last4="1234", limit_kopecks=100.0)
+
+
+def test_clients_live_at_home() -> None:
+    world = build_world(42, 500)
+    assert all(c.country == HOME_COUNTRY for c in world.clients)
+    assert all(HOME_CITIES[c.city].timezone == c.timezone for c in world.clients)
+
+
+def test_every_mcc_has_home_merchant() -> None:
+    world = build_world(42, 1)
+    home = {m.mcc for m in world.merchants if m.country == HOME_COUNTRY}
+    assert home == set(MCC)

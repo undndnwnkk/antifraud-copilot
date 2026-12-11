@@ -3,10 +3,12 @@ import time
 from collections import Counter
 from collections.abc import Sequence
 from itertools import pairwise
+from zoneinfo import ZoneInfo
 
 from generator.behavior import generate_payments
+from generator.catalog import COUNTRY_TIMEZONES, HOME_COUNTRY
 from generator.clock import START
-from generator.models import Payment
+from generator.models import Payment, World
 from generator.world import build_world
 
 SEED = 42
@@ -16,8 +18,19 @@ BAR_WIDTH = 50
 AMOUNT_BUCKETS_RUB: tuple[int, ...] = (100, 300, 1_000, 3_000, 10_000, 30_000)
 
 
-def hour_histogram(payments: Sequence[Payment]) -> dict[str, int]:
-    counts = Counter(p.ts.hour for p in payments)
+def local_hour(payment: Payment, home_timezone: str) -> int:
+    abroad = payment.country != HOME_COUNTRY
+    timezone = COUNTRY_TIMEZONES[payment.country] if abroad else home_timezone
+    return payment.ts.astimezone(ZoneInfo(timezone)).hour
+
+
+def abroad_share(payments: Sequence[Payment]) -> float:
+    return sum(p.country != HOME_COUNTRY for p in payments) / max(1, len(payments))
+
+
+def hour_histogram(payments: Sequence[Payment], world: World) -> dict[str, int]:
+    timezones = {c.id: c.timezone for c in world.clients}
+    counts = Counter(local_hour(p, timezones[p.client_id]) for p in payments)
     return {f"{hour:02d}": counts[hour] for hour in range(24)}
 
 
@@ -53,7 +66,9 @@ def main() -> None:
     elapsed = time.perf_counter() - started
     print(f"{len(payments)} payments for {N_CLIENTS} clients x {DAYS} days in {elapsed:.2f} s")
     print()
-    print(render("hour (UTC)", hour_histogram(payments)))
+    print(f"abroad: {abroad_share(payments):.1%}")
+    print()
+    print(render("local hour", hour_histogram(payments, world)))
     print()
     print(render("amount, RUB", amount_histogram(payments)))
 

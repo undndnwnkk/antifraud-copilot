@@ -4,9 +4,10 @@ from uuid import UUID
 
 from generator.catalog import (
     CARD_LIMITS_KOPECKS,
-    CITIES,
     COUNTRY_WEIGHTS,
     DEVICE_WEIGHTS,
+    HOME_CITIES,
+    HOME_COUNTRY,
     MCC,
     STORE_NAMES,
 )
@@ -16,6 +17,7 @@ BASE_DATE = date(2026, 1, 1)
 CLIENTS_PER_MERCHANT = 20
 
 _MCC_WEIGHTS: dict[str, int] = {code: info.weight for code, info in MCC.items()}
+_CITY_WEIGHTS: dict[str, int] = {name: city.weight for name, city in HOME_CITIES.items()}
 
 
 def build_world(seed: int, n_clients: int) -> World:
@@ -41,18 +43,19 @@ def build_world(seed: int, n_clients: int) -> World:
 
 def _make_merchants(rnd: random.Random, n_clients: int) -> list[Merchant]:
     n_extra = max(0, n_clients // CLIENTS_PER_MERCHANT - len(MCC))
-    mccs = [*MCC, *(_weighted_choice(rnd, _MCC_WEIGHTS) for _ in range(n_extra))]
-    return [_make_merchant(rnd, mcc) for mcc in mccs]
+    home = [_make_merchant(rnd, mcc, HOME_COUNTRY) for mcc in MCC]
+    extra = [
+        _make_merchant(
+            rnd, _weighted_choice(rnd, _MCC_WEIGHTS), _weighted_choice(rnd, COUNTRY_WEIGHTS)
+        )
+        for _ in range(n_extra)
+    ]
+    return home + extra
 
 
-def _make_merchant(rnd: random.Random, mcc: str) -> Merchant:
+def _make_merchant(rnd: random.Random, mcc: str, country: str) -> Merchant:
     name = f"{rnd.choice(STORE_NAMES[MCC[mcc].category])} #{rnd.randint(1, 999)}"
-    return Merchant(
-        id=new_uuid(rnd),
-        name=name,
-        mcc=mcc,
-        country=_weighted_choice(rnd, COUNTRY_WEIGHTS),
-    )
+    return Merchant(id=new_uuid(rnd), name=name, mcc=mcc, country=country)
 
 
 def _make_device(rnd: random.Random) -> Device:
@@ -60,11 +63,12 @@ def _make_device(rnd: random.Random) -> Device:
 
 
 def _make_client(rnd: random.Random, device_id: UUID) -> Client:
-    country = _weighted_choice(rnd, COUNTRY_WEIGHTS)
+    city = _weighted_choice(rnd, _CITY_WEIGHTS)
     return Client(
         id=new_uuid(rnd),
-        country=country,
-        city=rnd.choice(CITIES[country]),
+        country=HOME_COUNTRY,
+        city=city,
+        timezone=HOME_CITIES[city].timezone,
         registration_date=BASE_DATE - timedelta(days=rnd.randint(30, 1500)),
         device_id=device_id,
     )

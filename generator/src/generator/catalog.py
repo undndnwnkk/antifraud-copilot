@@ -62,16 +62,36 @@ COUNTRY_WEIGHTS: dict[str, int] = {
     "TH": 2,
 }
 
-CITIES: dict[str, list[str]] = {
-    "RU": ["Москва", "Санкт-Петербург", "Новосибирск", "Екатеринбург", "Казань", "Челябинск"],
-    "KZ": ["Алматы", "Астана", "Шымкент"],
-    "BY": ["Минск", "Гомель", "Брест"],
-    "TR": ["Стамбул", "Анталья", "Анкара"],
-    "AE": ["Дубай", "Абу-Даби"],
-    "AM": ["Ереван", "Гюмри"],
-    "GE": ["Тбилиси", "Батуми"],
-    "CN": ["Пекин", "Шанхай", "Гуанчжоу"],
-    "TH": ["Бангкок", "Пхукет"],
+HOME_COUNTRY = "RU"
+
+
+class City(NamedTuple):
+    timezone: str
+    weight: int
+
+
+HOME_CITIES: dict[str, City] = {
+    "Москва": City("Europe/Moscow", 35),
+    "Санкт-Петербург": City("Europe/Moscow", 15),
+    "Казань": City("Europe/Moscow", 7),
+    "Самара": City("Europe/Samara", 6),
+    "Екатеринбург": City("Asia/Yekaterinburg", 9),
+    "Челябинск": City("Asia/Yekaterinburg", 6),
+    "Новосибирск": City("Asia/Novosibirsk", 9),
+    "Красноярск": City("Asia/Krasnoyarsk", 7),
+    "Владивосток": City("Asia/Vladivostok", 6),
+}
+
+COUNTRY_TIMEZONES: dict[str, str] = {
+    "RU": "Europe/Moscow",
+    "KZ": "Asia/Almaty",
+    "BY": "Europe/Minsk",
+    "TR": "Europe/Istanbul",
+    "AE": "Asia/Dubai",
+    "AM": "Asia/Yerevan",
+    "GE": "Asia/Tbilisi",
+    "CN": "Asia/Shanghai",
+    "TH": "Asia/Bangkok",
 }
 
 DEVICE_WEIGHTS: dict[DeviceType, int] = {

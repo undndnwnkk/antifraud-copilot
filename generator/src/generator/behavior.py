@@ -1,11 +1,12 @@
 import random
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from generator.catalog import MCC
-from generator.clock import add_time
+from generator.catalog import COUNTRY_TIMEZONES, COUNTRY_WEIGHTS, HOME_COUNTRY, MCC
+from generator.clock import local_to_utc, window_end
 from generator.models import Card, Client, Merchant, Payment, World
 from generator.world import new_uuid
 
@@ -16,6 +17,8 @@ TX_PER_DAY_BUCKETS: dict[tuple[float, float], int] = {
 }
 FAV_MERCHANT_SHARE = 0.8
 OFF_HOURS_SHARE = 0.03
+TRIP_START_PER_DAY = 0.007
+TRIP_DAYS = (3, 7)
 CURRENCY = "RUB"
 
 _MCC_CODES: list[str] = list(MCC)
@@ -43,12 +46,9 @@ def make_profile(rnd: random.Random, client: Client, world: World) -> ClientProf
         if mcc not in fav_mccs:
             fav_mccs.append(mcc)
 
-    candidates = [m for m in world.merchants if m.mcc in fav_mccs]
-    domestic = [m for m in candidates if m.country == client.country]
-    foreign = [m for m in candidates if m.country != client.country]
-    merchant_cnt = rnd.randint(5, 15)
-    fav_merchants = rnd.sample(domestic, min(merchant_cnt, len(domestic)))
-    fav_merchants += rnd.sample(foreign, min(merchant_cnt - len(fav_merchants), len(foreign)))
+    candidates = [m for m in world.merchants if m.mcc in fav_mccs and m.country == client.country]
+    merchant_cnt = min(rnd.randint(5, 15), len(candidates))
+    fav_merchants = rnd.sample(candidates, merchant_cnt)
 
     return ClientProfile(
         tx_per_day=tx_per_day,
@@ -62,9 +62,14 @@ def make_profile(rnd: random.Random, client: Client, world: World) -> ClientProf
 def generate_payments(
     rnd: random.Random, world: World, start: datetime, days: int
 ) -> tuple[list[Payment], dict[UUID, ClientProfile]]:
-    cards_by_client = _cards_by_client(world.cards)
+    end = window_end(start, days)
+    cards_by_client = _group(world.cards, lambda c: c.client_id)
     merchants_by_id = {m.id: m for m in world.merchants}
-    merchants_by_mcc = _merchants_by_mcc(world.merchants)
+    home_by_mcc = _group([m for m in world.merchants if m.country == HOME_COUNTRY], lambda m: m.mcc)
+    abroad_by_country = _group(
+        [m for m in world.merchants if m.country != HOME_COUNTRY], lambda m: m.country
+    )
+    trip_weights = {c: w for c, w in COUNTRY_WEIGHTS.items() if c in abroad_by_country}
     payments: list[Payment] = []
     profiles: dict[UUID, ClientProfile] = {}
 
@@ -72,18 +77,23 @@ def generate_payments(
         profile = make_profile(rnd, client, world)
         profiles[client.id] = profile
         client_cards = cards_by_client[client.id]
-        whole = int(profile.tx_per_day)
-        fraction = profile.tx_per_day - whole
+        trips = _plan_trips(rnd, days, trip_weights)
 
-        for day in range(days):
-            n = whole + (1 if rnd.random() < fraction else 0)
-            for _ in range(n):
-                if rnd.random() < FAV_MERCHANT_SHARE:
+        for day in range(-1, days + 1):
+            trip_country = trips.get(day)
+            timezone = COUNTRY_TIMEZONES[trip_country] if trip_country else client.timezone
+            for _ in range(_poisson(rnd, profile.tx_per_day)):
+                if trip_country:
+                    merchant = rnd.choice(abroad_by_country[trip_country])
+                elif rnd.random() < FAV_MERCHANT_SHARE:
                     merchant = merchants_by_id[rnd.choice(profile.fav_merchants)]
                 else:
-                    merchant = rnd.choice(merchants_by_mcc[rnd.choice(profile.fav_mccs)])
-                ts = add_time(start, day, _pick_hour(rnd, profile), rnd.randint(0, 59))
-                payments.append(_make_payment(rnd, client, profile, merchant, client_cards, ts))
+                    merchant = rnd.choice(home_by_mcc[rnd.choice(profile.fav_mccs)])
+                hour = _pick_hour(rnd, profile)
+                ts = local_to_utc(start, day, hour, rnd.randint(0, 59), timezone)
+                payment = _make_payment(rnd, client, profile, merchant, client_cards, ts)
+                if start <= ts < end:
+                    payments.append(payment)
 
     payments.sort(key=lambda p: p.ts)
     return payments, profiles
@@ -97,20 +107,46 @@ def _make_payment(
     client_cards: list[Card],
     ts: datetime,
 ) -> Payment:
+    card = rnd.choice(client_cards)
     avg_check = MCC[merchant.mcc].avg_check_kopecks
-    amount = int(avg_check * profile.amount_scale * rnd.lognormvariate(0, 0.5))
+    amount = round(avg_check * profile.amount_scale * rnd.lognormvariate(0, 0.5))
     return Payment(
         id=new_uuid(rnd),
         ts=ts,
         client_id=client.id,
-        card_id=rnd.choice(client_cards).id,
+        card_id=card.id,
         merchant_id=merchant.id,
         device_id=client.device_id,
-        amount_kopecks=max(1, amount),
+        amount_kopecks=min(max(1, amount), card.limit_kopecks),
         currency=CURRENCY,
         country=merchant.country,
         mcc=merchant.mcc,
     )
+
+
+def _poisson(rnd: random.Random, rate: float) -> int:
+    count = 0
+    elapsed = rnd.expovariate(rate)
+    while elapsed < 1:
+        count += 1
+        elapsed += rnd.expovariate(rate)
+    return count
+
+
+def _plan_trips(rnd: random.Random, days: int, weights: dict[str, int]) -> dict[int, str]:
+    trips: dict[int, str] = {}
+    if not weights:
+        return trips
+    day = -1
+    while day <= days:
+        if rnd.random() < TRIP_START_PER_DAY:
+            country = rnd.choices(list(weights), weights=list(weights.values()))[0]
+            length = rnd.randint(*TRIP_DAYS)
+            trips.update(dict.fromkeys(range(day, day + length), country))
+            day += length
+        else:
+            day += 1
+    return trips
 
 
 def _pick_hour(rnd: random.Random, profile: ClientProfile) -> int:
@@ -120,15 +156,8 @@ def _pick_hour(rnd: random.Random, profile: ClientProfile) -> int:
     return rnd.randint(first, last)
 
 
-def _cards_by_client(cards: tuple[Card, ...]) -> dict[UUID, list[Card]]:
-    res: dict[UUID, list[Card]] = {}
-    for card in cards:
-        res.setdefault(card.client_id, []).append(card)
-    return res
-
-
-def _merchants_by_mcc(merchants: tuple[Merchant, ...]) -> dict[str, list[Merchant]]:
-    res: dict[str, list[Merchant]] = {}
-    for merchant in merchants:
-        res.setdefault(merchant.mcc, []).append(merchant)
+def _group[T, K](items: Sequence[T], key: Callable[[T], K]) -> dict[K, list[T]]:
+    res: dict[K, list[T]] = {}
+    for item in items:
+        res.setdefault(key(item), []).append(item)
     return res
