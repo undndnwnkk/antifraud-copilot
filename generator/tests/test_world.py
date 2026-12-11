@@ -6,6 +6,7 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
+from generator.catalog import MCC
 from generator.models import Card
 from generator.world import build_world
 
@@ -38,16 +39,24 @@ def test_every_client_has_one_to_three_cards() -> None:
     assert all(1 <= cards_per_client[client.id] <= 3 for client in world.clients)
 
 
-@pytest.mark.parametrize(("n_clients", "n_merchants"), [(1, 1), (19, 1), (100, 5), (1000, 50)])
+@pytest.mark.parametrize(
+    ("n_clients", "n_merchants"), [(1, len(MCC)), (100, len(MCC)), (1000, 50), (2000, 100)]
+)
 def test_merchant_count(n_clients: int, n_merchants: int) -> None:
     assert len(build_world(42, n_clients).merchants) == n_merchants
 
 
+@pytest.mark.parametrize("n_clients", [1, 1000])
+def test_all_mcc_present(n_clients: int) -> None:
+    world = build_world(42, n_clients)
+    assert {merchant.mcc for merchant in world.merchants} == set(MCC)
+
+
 def test_card_limits_are_int() -> None:
     world = build_world(42, 500)
-    assert all(type(card.limit) is int for card in world.cards)
+    assert all(type(card.limit_kopecks) is int for card in world.cards)
 
 
 def test_card_rejects_float_limit() -> None:
     with pytest.raises(ValidationError):
-        Card(id=UUID(int=1), client_id=UUID(int=2), last4="1234", limit=100.0)
+        Card(id=UUID(int=1), client_id=UUID(int=2), last4="1234", limit_kopecks=100.0)

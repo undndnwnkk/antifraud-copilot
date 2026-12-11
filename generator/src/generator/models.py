@@ -34,7 +34,7 @@ class Card(BaseModel):
     id: UUID
     client_id: UUID
     last4: str = Field(pattern=r"^\d{4}$")
-    limit: StrictInt = Field(gt=0)
+    limit_kopecks: StrictInt = Field(gt=0)
 
 
 class Merchant(BaseModel):
