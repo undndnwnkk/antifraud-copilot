@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from enum import StrEnum
 from uuid import UUID
 
@@ -53,3 +53,18 @@ class World(BaseModel):
     cards: tuple[Card, ...]
     merchants: tuple[Merchant, ...]
     devices: tuple[Device, ...]
+
+
+class Payment(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: UUID
+    ts: datetime
+    client_id: UUID
+    card_id: UUID
+    merchant_id: UUID
+    device_id: UUID
+    amount_kopecks: StrictInt = Field(gt=0)
+    currency: str
+    country: str
+    mcc: str

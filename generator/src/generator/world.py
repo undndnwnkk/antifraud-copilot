@@ -48,7 +48,7 @@ def _make_merchants(rnd: random.Random, n_clients: int) -> list[Merchant]:
 def _make_merchant(rnd: random.Random, mcc: str) -> Merchant:
     name = f"{rnd.choice(STORE_NAMES[MCC[mcc].category])} #{rnd.randint(1, 999)}"
     return Merchant(
-        id=_new_uuid(rnd),
+        id=new_uuid(rnd),
         name=name,
         mcc=mcc,
         country=_weighted_choice(rnd, COUNTRY_WEIGHTS),
@@ -56,13 +56,13 @@ def _make_merchant(rnd: random.Random, mcc: str) -> Merchant:
 
 
 def _make_device(rnd: random.Random) -> Device:
-    return Device(id=_new_uuid(rnd), type=_weighted_choice(rnd, DEVICE_WEIGHTS))
+    return Device(id=new_uuid(rnd), type=_weighted_choice(rnd, DEVICE_WEIGHTS))
 
 
 def _make_client(rnd: random.Random, device_id: UUID) -> Client:
     country = _weighted_choice(rnd, COUNTRY_WEIGHTS)
     return Client(
-        id=_new_uuid(rnd),
+        id=new_uuid(rnd),
         country=country,
         city=rnd.choice(CITIES[country]),
         registration_date=BASE_DATE - timedelta(days=rnd.randint(30, 1500)),
@@ -72,14 +72,14 @@ def _make_client(rnd: random.Random, device_id: UUID) -> Client:
 
 def _make_card(rnd: random.Random, client_id: UUID) -> Card:
     return Card(
-        id=_new_uuid(rnd),
+        id=new_uuid(rnd),
         client_id=client_id,
         last4=f"{rnd.randint(0, 9999):04d}",
         limit_kopecks=rnd.choice(CARD_LIMITS_KOPECKS),
     )
 
 
-def _new_uuid(rnd: random.Random) -> UUID:
+def new_uuid(rnd: random.Random) -> UUID:
     return UUID(int=rnd.getrandbits(128))
 
 
