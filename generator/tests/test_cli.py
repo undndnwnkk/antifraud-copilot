@@ -1,5 +1,7 @@
 import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -46,6 +48,43 @@ def test_same_seed_gives_same_payment_ids() -> None:
     assert first.payments
     assert [p.id for p in first.payments] == [p.id for p in second.payments]
     assert first.labels == second.labels
+
+
+DATASET_DIGEST = """
+import hashlib
+import sys
+from pathlib import Path
+
+from generator.cli import RunConfig, run
+from generator.sink import DryRunSink
+
+alerts = Path(sys.argv[1])
+sink = DryRunSink()
+run(RunConfig(seed=7, clients=60, days=6, victim_rate=0.2, alerts_path=alerts), sink)
+digest = hashlib.sha256()
+for item in [*sink.payments, *sink.labels]:
+    digest.update(item.model_dump_json().encode())
+digest.update(alerts.read_bytes())
+print(digest.hexdigest())
+"""
+
+
+def dataset_digest(hash_seed: str, alerts: Path) -> str:
+    result = subprocess.run(
+        [sys.executable, "-c", DATASET_DIGEST, str(alerts)],
+        env={**os.environ, "PYTHONHASHSEED": hash_seed},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout.strip()
+
+
+def test_whole_dataset_is_reproducible_across_processes(tmp_path: Path) -> None:
+    first = dataset_digest("1", tmp_path / "first.jsonl")
+    second = dataset_digest("2", tmp_path / "second.jsonl")
+    assert len(first) == 64
+    assert first == second
 
 
 def test_other_seed_gives_other_payment_ids() -> None:
