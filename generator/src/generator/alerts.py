@@ -45,6 +45,11 @@ class Recall(NamedTuple):
     total: int
 
 
+class Precision(NamedTuple):
+    on_fraud: int
+    total: int
+
+
 def detect(payments: Iterable[Payment], timezones: Mapping[UUID, str]) -> list[Alert]:
     """Runs every rule over each client's payments in time order.
 
@@ -60,6 +65,13 @@ def detect(payments: Iterable[Payment], timezones: Mapping[UUID, str]) -> list[A
         alerts.extend(_client_alerts(history, ZoneInfo(timezones[client_id])))
     alerts.sort(key=lambda a: (a.ts, a.payment_id, a.rule))
     return alerts
+
+
+def alert_precision(alerts: Iterable[Alert], labels: Iterable[FraudLabel]) -> Precision:
+    """Share of alerts raised on fraud payments: the number the agent is there to improve."""
+    fraud_ids = {label.payment_id for label in labels}
+    flags = [alert.payment_id in fraud_ids for alert in alerts]
+    return Precision(on_fraud=sum(flags), total=len(flags))
 
 
 def episode_recall(

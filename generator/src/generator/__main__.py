@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from dotenv import load_dotenv
 from pydantic import ValidationError
 
-from generator.alerts import ALERTS_PATH, detect, episode_recall, write_alerts
+from generator.alerts import ALERTS_PATH, alert_precision, detect, episode_recall, write_alerts
 from generator.behavior import generate_payments
 from generator.clock import START
 from generator.models import World
@@ -68,9 +68,10 @@ def sink_to_clickhouse(world: World) -> None:
 
     alerts = detect(payments, {c.id: c.timezone for c in world.clients})
     write_alerts(alerts, ALERTS_PATH)
-    fraud_ids = {label.payment_id for label in labels}
-    on_fraud = sum(alert.payment_id in fraud_ids for alert in alerts)
-    print(f"alerts: {len(alerts)} -> {ALERTS_PATH} ({on_fraud} on fraud payments)")
+    print(f"alerts: {len(alerts)} -> {ALERTS_PATH}")
+    precision = alert_precision(alerts, labels)
+    share = precision.on_fraud / max(1, precision.total)
+    print(f"precision: {precision.on_fraud}/{precision.total} alerts on fraud = {share:.1%}")
     recall = episode_recall(alerts, labels)
     caught = sum(r.caught for r in recall.values())
     total = sum(r.total for r in recall.values())

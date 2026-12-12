@@ -7,8 +7,10 @@ import pytest
 
 from generator.alerts import (
     Alert,
+    Precision,
     Recall,
     Rule,
+    alert_precision,
     detect,
     episode_recall,
     write_alerts,
@@ -157,3 +159,17 @@ def test_rules_catch_at_least_half_of_generated_episodes() -> None:
     total = sum(r.total for r in recall.values())
     assert total > 0
     assert caught / total >= 0.5
+
+
+def test_alert_precision_counts_alerts_on_fraud_payments() -> None:
+    fraud, honest = pay(NOON_MSK), pay(NOON_MSK)
+    label = FraudLabel(
+        payment_id=fraud.id, scenario=FraudScenario.ATO, case_id=uuid4(), client_id=CLIENT
+    )
+    alerts = [
+        Alert(alert_id=uuid4(), payment_id=p.id, client_id=CLIENT, ts=NOON_MSK, rule=rule)
+        for p, rule in [(fraud, Rule.BURST), (fraud, Rule.AMOUNT_SPIKE), (honest, Rule.BURST)]
+    ]
+
+    assert alert_precision(alerts, [label]) == Precision(on_fraud=2, total=3)
+    assert alert_precision([], [label]) == Precision(on_fraud=0, total=0)
