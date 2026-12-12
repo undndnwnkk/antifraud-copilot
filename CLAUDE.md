@@ -69,6 +69,7 @@ make migrate-create NAME=add_merchants   # new goose SQL migration in migrations
 - Kafka: from the host use `localhost:9092`; from containers `kafka:29092`.
 - The Postgres init scripts (`deploy/compose/postgres/init/`) run only on an empty volume. After changing DB credentials or init SQL: `make clean && make up && make migrate`.
 - ClickHouse schema lives only in `migrations/clickhouse/`. Never edit an applied migration: add the next number. ClickHouse has no transactional DDL, so write `CREATE ... IF NOT EXISTS` / `DROP ... IF EXISTS` to make a half-applied migration safe to rerun. Database names come from env via `-- +goose ENVSUB ON` (`${CLICKHOUSE_DB}`, `${CLICKHOUSE_TRUTH_DB}`), so tests apply the same files to scratch databases. goose connects to the `default` database and keeps its version table in `default.goose_db_version`, outside `antifraud`, so the agent's read-only user never sees it; the migrations create both app databases.
+- A materialized view sees only rows inserted after it exists: there is no backfill. After a migration adds one (like `client_daily_mv`), run `make gen` to rewrite payments and fill it.
 
 ## How to verify changes
 

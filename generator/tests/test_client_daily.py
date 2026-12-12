@@ -13,18 +13,19 @@ from generator.scenarios import inject_fraud
 from generator.sink import ClickHouseSettings, get_clickhouse_client, replace_dataset
 from generator.world import build_world, stage_rng
 
-type DailyRow = tuple[UUID, date, int, int, int, int, int, int]
+type DailyRow = tuple[UUID, date, int, int, int, int, int, int, int]
 
 FROM_MV = """
 SELECT
     client_id,
     day,
-    sum(cnt),
+    sum(total_cnt),
+    sum(approved_cnt),
+    sum(declined_cnt),
     sum(sum_kopecks),
     max(max_kopecks),
     uniqExactMerge(uniq_merchants),
-    uniqExactMerge(uniq_countries),
-    sum(declined_cnt)
+    uniqExactMerge(uniq_countries)
 FROM client_daily
 WHERE client_id IN %(clients)s
 GROUP BY client_id, day
@@ -35,11 +36,12 @@ SELECT
     client_id,
     toDate(ts) AS day,
     count(),
+    countIf(status = 'approved'),
+    countIf(status = 'declined'),
     sumIf(amount_kopecks, status = 'approved'),
     maxIf(amount_kopecks, status = 'approved'),
     uniqExact(merchant_id),
-    uniqExact(country),
-    countIf(status = 'declined')
+    uniqExact(country)
 FROM payments
 WHERE operation != 'transfer_in' AND client_id IN %(clients)s
 GROUP BY client_id, day
@@ -59,11 +61,12 @@ def expected_daily(payments: Sequence[Payment], clients: set[UUID]) -> list[Dail
                 client_id,
                 day,
                 len(group),
+                len(approved),
+                sum(p.status == PaymentStatus.DECLINED for p in group),
                 sum(approved),
                 max(approved, default=0),
                 len({p.merchant_id for p in group}),
                 len({p.country for p in group}),
-                sum(p.status == PaymentStatus.DECLINED for p in group),
             )
         )
     return rows
