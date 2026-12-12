@@ -1,41 +1,15 @@
-import os
 import time
-from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 from clickhouse_connect.driver.client import Client
 from clickhouse_connect.driver.exceptions import DatabaseError
-from dotenv import load_dotenv
 
-from generator.sink import ClickHouseSettings, count_rows, get_clickhouse_client
+from generator.sink import ClickHouseSettings, count_rows
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
 MAX_RESULT_ROWS = 10_000
 MAX_EXECUTION_SECONDS = 5
 
 pytestmark = pytest.mark.integration
-
-
-@pytest.fixture(scope="module")
-def agent_settings() -> ClickHouseSettings:
-    load_dotenv(REPO_ROOT / ".env")
-    user = os.environ.get("CH_AGENT_USER", "").strip()
-    password = os.environ.get("CH_AGENT_PASSWORD", "").strip()
-    if not user or not password:
-        pytest.fail("set CH_AGENT_USER and CH_AGENT_PASSWORD in .env, see .env.example")
-    return ClickHouseSettings.from_env(os.environ).model_copy(
-        update={"username": user, "password": password}
-    )
-
-
-@pytest.fixture
-def agent(agent_settings: ClickHouseSettings) -> Iterator[Client]:
-    client = get_clickhouse_client(agent_settings)
-    try:
-        yield client
-    finally:
-        client.close()
 
 
 def test_agent_reads_payments(agent: Client) -> None:

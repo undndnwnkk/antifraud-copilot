@@ -89,3 +89,36 @@ def admin(scratch_db: ClickHouseSettings) -> Iterator[Client]:
         yield client
     finally:
         client.close()
+
+
+@pytest.fixture(scope="session")
+def owner_settings() -> ClickHouseSettings:
+    load_dotenv(REPO_ROOT / ".env")
+    return ClickHouseSettings.from_env(os.environ)
+
+
+@pytest.fixture(scope="session")
+def agent_settings(owner_settings: ClickHouseSettings) -> ClickHouseSettings:
+    user = os.environ.get("CH_AGENT_USER", "").strip()
+    password = os.environ.get("CH_AGENT_PASSWORD", "").strip()
+    if not user or not password:
+        pytest.fail("set CH_AGENT_USER and CH_AGENT_PASSWORD in .env, see .env.example")
+    return owner_settings.model_copy(update={"username": user, "password": password})
+
+
+@pytest.fixture
+def agent(agent_settings: ClickHouseSettings) -> Iterator[Client]:
+    client = get_clickhouse_client(agent_settings)
+    try:
+        yield client
+    finally:
+        client.close()
+
+
+@pytest.fixture
+def owner(owner_settings: ClickHouseSettings) -> Iterator[Client]:
+    client = get_clickhouse_client(owner_settings)
+    try:
+        yield client
+    finally:
+        client.close()

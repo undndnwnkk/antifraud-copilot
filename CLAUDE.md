@@ -8,6 +8,7 @@ Brief for AI assistants working in this repo. What the project is, architecture,
 - `internal/<service>/` — business logic of each service (`caseapi`, `gateway`, `ingest`, `scoring`).
 - `internal/platform/` — shared building blocks: `health` (`/healthz`), `httpserver` (PORT config, graceful shutdown), `logging` (slog JSON).
 - `agent/` — Python AI agent (LangGraph + Claude Agent SDK) that investigates cases.
+- `agent/queries/` — the agent's read-only SQL catalog, one query per file, future agent tools; rules and benchmark in its README.
 - `generator/` — Python generator of synthetic payments.
 - `api/` — API contracts.
 - `deploy/compose/` — local infra (docker compose) and Postgres init scripts.
@@ -60,6 +61,7 @@ make migrate-create NAME=add_merchants   # new goose SQL migration in migrations
 - Commit `.env`. New settings go to `.env.example` with a safe default, and are read from env in code.
 - Touch another owner's DB schema: `cases` belongs to case-api, `keycloak` to Keycloak. Only change tables of the service you work on, via its migrations.
 - Give the agent write access to ClickHouse: its tools are read-only SQL.
+- Build agent SQL from strings: queries live in `agent/queries/*.sql` with ClickHouse parameters `{name:Type}`, filter by `client_id`, and end in a `LIMIT`.
 - Give the agent access to the `antifraud_truth` database: fraud labels live there for evals only; grant it `antifraud` alone.
 - Let code approve or reject a case. Only a human analyst decides; the agent and scoring only suggest.
 
