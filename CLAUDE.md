@@ -44,6 +44,7 @@ make migrate-create NAME=add_merchants   # new goose SQL migration in migrations
 - **Logging:** `log/slog` only, key-value pairs (`log.Info("case created", "case_id", id)`); no `fmt.Println` or `log.Printf`. Logger comes from `internal/platform/logging`.
 - **Context:** `ctx context.Context` is the first argument of anything that does I/O or may block. Pass the caller's ctx down; don't create `context.Background()` inside handlers.
 - **Imports:** goimports groups this module last (`github.com/undndnwnkk/antifraud-copilot/...`); `make fmt` does it.
+- **Comments:** none in code, docstrings included: names and tests carry the meaning, docs go to `README.md`, `docs/` or this file. Tool directives stay (`# fmt: skip`, `# shellcheck`, `//nolint`, `-- +goose`, `## help` in the Makefile).
 - **Commits:** Conventional Commits `type(scope): summary` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`). One logical change per commit. No `Co-Authored-By` or other AI attribution.
 
 ## Python
@@ -55,6 +56,15 @@ make migrate-create NAME=add_merchants   # new goose SQL migration in migrations
 - **Models:** pydantic for data models (events, configs, DTOs), not dicts or bare dataclasses.
 - **Money:** `int` in kopecks, same as Go. Never `float` for amounts, not even in tests or JSON.
 - **Dependencies:** add only when used (`uv add <pkg>`, dev: `uv add --dev <pkg>`).
+
+## ClickHouse
+
+- **Databases.** `antifraud` holds what the agent may read: `payments` (partitioned by month, `ORDER BY (client_id, ts)`) and `client_daily`, daily spending per client filled by the materialized view `client_daily_mv`. `antifraud_truth` holds `fraud_labels`, the answers for evals and tests; it is a separate database so that a grant on `antifraud.*` can never reveal them. `default` holds goose's `goose_db_version`.
+- **Migrations.** Schema lives only in `migrations/clickhouse/`, applied by goose: `make migrate`, `make migrate-status`, `make migrate-down`. Add a change with `make migrate-create NAME=...`, which takes the next number; never edit a migration that has been applied anywhere, write a new one. ClickHouse has no transactional DDL, so use `CREATE ... IF NOT EXISTS` and `DROP ... IF EXISTS`, which keeps a half-applied migration safe to rerun. Database names come from env via `-- +goose ENVSUB ON` (`${CLICKHOUSE_DB}`, `${CLICKHOUSE_TRUTH_DB}`), so integration tests apply the same files to scratch databases. goose connects to `default` and keeps its version table there, outside `antifraud`.
+- **Materialized views** see only rows inserted after they exist, there is no backfill: after a migration adds one, run `make gen`. `TRUNCATE` of the source table does not reach the target, so the generator empties `client_daily` itself. Read `client_daily` with `GROUP BY client_id, day` and `-Merge`; average check is `sum_kopecks / approved_cnt`; `day` is the UTC date.
+- **Agent user.** The agent connects as `agent_ro` (`CH_AGENT_USER`, `CH_AGENT_PASSWORD`): profile `agent_profile` with `readonly = 1` (no writes, no `SET`), `max_execution_time = 5`, `max_result_rows = 10000`, `max_memory_usage` ~500 MB, and `SELECT` on `antifraud.*` only. It is defined in `deploy/clickhouse/users.d/agent.xml`, not in a migration, because users are server-wide while migrations run per database. Its password comes from the container env via `from_env`; after changing it or the XML run `make down && make up`. Compose mounts that one file, not the whole `users.d/`, since the image writes `default-user.xml` there at startup.
+- **Agent queries** live in `agent/queries/*.sql`, one query per file, each a future agent tool: ClickHouse parameters `{name:Type}` only, a `client_id` filter, a fixed `LIMIT`, no database prefix. Rules and timings: `agent/queries/README.md`; tests: `generator/tests/test_agent_queries.py`.
+- **Benchmarks:** `docs/benchmarks.md`.
 
 ## Never
 
@@ -71,9 +81,6 @@ make migrate-create NAME=add_merchants   # new goose SQL migration in migrations
 - Postgres listens on host port **5433**, not 5432.
 - Kafka: from the host use `localhost:9092`; from containers `kafka:29092`.
 - The Postgres init scripts (`deploy/compose/postgres/init/`) run only on an empty volume. After changing DB credentials or init SQL: `make clean && make up && make migrate`.
-- ClickHouse schema lives only in `migrations/clickhouse/`. Never edit an applied migration: add the next number. ClickHouse has no transactional DDL, so write `CREATE ... IF NOT EXISTS` / `DROP ... IF EXISTS` to make a half-applied migration safe to rerun. Database names come from env via `-- +goose ENVSUB ON` (`${CLICKHOUSE_DB}`, `${CLICKHOUSE_TRUTH_DB}`), so tests apply the same files to scratch databases. goose connects to the `default` database and keeps its version table in `default.goose_db_version`, outside `antifraud`, so the agent's read-only user never sees it; the migrations create both app databases.
-- A materialized view sees only rows inserted after it exists: there is no backfill. After a migration adds one (like `client_daily_mv`), run `make gen` to rewrite payments and fill it.
-- The agent connects to ClickHouse as `agent_ro` (`CH_AGENT_USER`, `CH_AGENT_PASSWORD`): profile `agent_profile` with `readonly = 1`, 5 s, 10 000 result rows, ~500 MB, and `SELECT` on `antifraud.*` only. It lives in `deploy/clickhouse/users.d/agent.xml`, not in a migration: users are server-wide while migrations run per database, scratch ones included. The password comes from the container env via `from_env`; after changing it or the XML run `make down && make up`, no `make clean` needed. Compose mounts that one file, not the whole `users.d/`: the image writes `default-user.xml` there at startup.
 
 ## How to verify changes
 
