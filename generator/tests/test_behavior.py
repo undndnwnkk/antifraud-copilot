@@ -235,6 +235,13 @@ def test_status_depends_on_payment_id_only() -> None:
     assert {decide_status(i, 1.0) for i in ids} == {PaymentStatus.DECLINED}
 
 
+@pytest.mark.parametrize("rate", [0.02, 0.3, 0.7])
+def test_status_declines_the_asked_share(rate: float) -> None:
+    ids = [uuid4() for _ in range(20_000)]
+    declined = sum(decide_status(i, rate) is PaymentStatus.DECLINED for i in ids)
+    assert abs(declined / len(ids) - rate) < 0.02
+
+
 def test_decline_is_not_a_fraud_marker(month: Month) -> None:
     payments, labels = inject_fraud(
         stage_rng(42, "fraud"), month.world, month.payments, month.profiles, 0.01, START, MONTH_DAYS
