@@ -17,6 +17,7 @@ GOLANGCI_LINT         := $(TOOLS_DIR)/golangci-lint-$(GOLANGCI_LINT_VERSION)
 
 PY_DIR ?= generator
 UV     := uv run --directory $(PY_DIR)
+GEN_ARGS ?=
 
 COMPOSE_FILE ?= deploy/compose/docker-compose.yml
 ENV_FILE     ?= .env
@@ -31,13 +32,13 @@ define require_service
 endef
 
 .PHONY: help build test lint lint-fix fmt tidy up down ps logs smoke clean clean-bin \
-	py-lint py-test py-test-integration py-fmt
+	py-lint py-test py-test-integration py-fmt gen
 
 help: ## Show this help
 	@echo "Usage: make <target>"
 	@echo
 	@grep -hE '^[a-zA-Z_%-]+:.*?## ' $(MAKEFILE_LIST) | \
-		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
+		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
 	@echo
 	@echo "Services: $(SERVICES)"
 
@@ -90,6 +91,9 @@ py-test: ## Run Python tests
 
 py-test-integration: ## Run Python integration tests, needs make up
 	$(UV) pytest -m integration
+
+gen: $(ENV_FILE) ## Generate payments into ClickHouse, needs make up; flags: GEN_ARGS="--seed 7"
+	$(UV) generator $(GEN_ARGS)
 
 py-fmt: ## Format Python and apply ruff auto-fixes
 	$(UV) ruff check --fix

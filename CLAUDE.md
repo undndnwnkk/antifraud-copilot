@@ -28,6 +28,8 @@ make smoke                 # end-to-end check of infra + gateway, needs make up
 make clean                 # stops infra and DELETES its volumes
 make py-lint py-test       # Python: ruff check + format check + mypy, pytest
 make py-fmt                # Python: ruff --fix + ruff format
+make py-test-integration   # Python tests marked integration, needs make up
+make gen                   # generate payments into ClickHouse, needs make up; GEN_ARGS="--seed 7 --dry-run"
 ```
 
 ## Conventions

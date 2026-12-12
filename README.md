@@ -37,6 +37,8 @@ cp .env.example .env && make up && make smoke
 
 `make up` waits until every container is healthy; `make smoke` checks each one end to end and prints ✓/✗. Other targets: `make help`.
 
+Fill ClickHouse with synthetic payments (requires [uv](https://docs.astral.sh/uv/)): `make gen`. It prints a report and is safe to rerun: the tables are emptied before each write. See [generator/README.md](generator/README.md) for flags.
+
 Changed DB credentials in `.env` after the first `make up`? Run `make clean` (deletes volumes): the Postgres and ClickHouse init scripts run only on an empty volume.
 
 ## Ports
