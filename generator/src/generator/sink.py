@@ -251,13 +251,17 @@ def describe_error(err: ClickHouseError) -> str:
     if match := _NO_CONNECTION.search(text):
         return f"server unreachable ({match.group(1).strip()})"
     if match := _DB_EXCEPTION.search(text):
-        return match.group(1).strip()
+        message = match.group(1).strip()
+        if _MISSING_SCHEMA.search(message):
+            return f"{message}; run make migrate"
+        return message
     first_line = text.strip().splitlines()[0] if text.strip() else type(err).__name__
     return first_line[:200]
 
 
 _NO_CONNECTION = re.compile(r"Failed to establish a new connection: \[Errno \d+\] ([^\"')]+)")
 _DB_EXCEPTION = re.compile(r"DB::Exception: (.+?)(?: \(for url [^)]*\))?$", re.MULTILINE)
+_MISSING_SCHEMA = re.compile(r"\((UNKNOWN_DATABASE|UNKNOWN_TABLE)\)")
 
 
 def _url_values(url: str) -> dict[str, str]:

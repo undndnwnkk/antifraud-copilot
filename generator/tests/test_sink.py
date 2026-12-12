@@ -238,7 +238,16 @@ def test_ch_url_must_be_http(url: str) -> None:
                 "DB::Exception: Database nope does not exist. (UNKNOWN_DATABASE) "
                 "(for url http://localhost:8123)"
             ),
-            "Database nope does not exist. (UNKNOWN_DATABASE)",
+            "Database nope does not exist. (UNKNOWN_DATABASE); run make migrate",
+        ),
+        (
+            DatabaseError(
+                "Received ClickHouse exception, code: 60, server response: Code: 60. "
+                "DB::Exception: Unknown table expression identifier 'payments' in scope "
+                "SELECT count() FROM payments. (UNKNOWN_TABLE) (for url http://localhost:8123)"
+            ),
+            "Unknown table expression identifier 'payments' in scope "
+            "SELECT count() FROM payments. (UNKNOWN_TABLE); run make migrate",
         ),
         (DatabaseError("something odd\nmore"), "something odd"),
     ],
@@ -275,7 +284,7 @@ def test_replace_dataset_round_trip_without_duplicates(
             "SELECT name FROM system.tables WHERE database = %(db)s",
             parameters={"db": scratch_db.database},
         ).result_rows
-        assert {name for (name,) in tables} == {"payments", "goose_db_version"}
+        assert tables == [("payments",)]
 
         sample = next(p for p in payments if p.device_id is None)
         stored = client.query(

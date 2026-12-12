@@ -36,10 +36,9 @@ def payment_at(ts: datetime) -> Payment:
     )
 
 
-def applied_versions(client: Client) -> list[int]:
+def applied_versions(client: Client, table: str) -> list[int]:
     rows = client.query(
-        "SELECT version_id FROM goose_db_version WHERE is_applied AND version_id > 0 "
-        "ORDER BY version_id"
+        f"SELECT version_id FROM {table} WHERE is_applied AND version_id > 0 ORDER BY version_id"
     ).result_rows
     return [int(version) for (version,) in rows]
 
@@ -47,10 +46,18 @@ def applied_versions(client: Client) -> list[int]:
 def schema(client: Client, settings: ClickHouseSettings) -> list[tuple[str, str]]:
     rows = client.query(
         "SELECT database, name FROM system.tables WHERE database IN (%(db)s, %(truth)s) "
-        "AND name != 'goose_db_version' ORDER BY database, name",
+        "ORDER BY database, name",
         parameters={"db": settings.database, "truth": settings.truth_database},
     ).result_rows
     return [(str(database), str(name)) for database, name in rows]
+
+
+def databases(client: Client, settings: ClickHouseSettings) -> list[str]:
+    rows = client.query(
+        "SELECT name FROM system.databases WHERE name IN (%(db)s, %(truth)s) ORDER BY name",
+        parameters={"db": settings.database, "truth": settings.truth_database},
+    ).result_rows
+    return [str(name) for (name,) in rows]
 
 
 def test_migrations_are_numbered_in_order(migrations: list[Path]) -> None:
@@ -60,34 +67,38 @@ def test_migrations_are_numbered_in_order(migrations: list[Path]) -> None:
 
 @pytest.mark.integration
 def test_rerun_applies_nothing(
-    scratch_db: ClickHouseSettings, goose: Goose, migrations: list[Path]
+    scratch_db: ClickHouseSettings,
+    goose: Goose,
+    goose_table: str,
+    admin: Client,
+    migrations: list[Path],
 ) -> None:
-    client = get_clickhouse_client(scratch_db)
-    try:
-        before = client.query("SELECT count() FROM goose_db_version").result_rows
-        output = goose(scratch_db, "up")
-        assert "no migrations to run" in output
-        assert client.query("SELECT count() FROM goose_db_version").result_rows == before
-        assert applied_versions(client) == list(range(1, len(migrations) + 1))
-    finally:
-        client.close()
+    before = admin.query(f"SELECT count() FROM {goose_table}").result_rows
+    output = goose(scratch_db, "up")
+    assert "no migrations to run" in output
+    assert admin.query(f"SELECT count() FROM {goose_table}").result_rows == before
+    assert applied_versions(admin, goose_table) == list(range(1, len(migrations) + 1))
 
 
 @pytest.mark.integration
-def test_down_to_zero_and_up_again(scratch_db: ClickHouseSettings, goose: Goose) -> None:
-    client = get_clickhouse_client(scratch_db)
-    try:
-        expected = [
-            (scratch_db.database, "payments"),
-            (scratch_db.truth_database, "fraud_labels"),
-        ]
-        assert schema(client, scratch_db) == expected
-        goose(scratch_db, "down-to", "0")
-        assert schema(client, scratch_db) == []
-        goose(scratch_db, "up")
-        assert schema(client, scratch_db) == expected
-    finally:
-        client.close()
+def test_version_table_stays_outside_app_databases(
+    scratch_db: ClickHouseSettings, admin: Client
+) -> None:
+    assert schema(admin, scratch_db) == [
+        (scratch_db.database, "payments"),
+        (scratch_db.truth_database, "fraud_labels"),
+    ]
+
+
+@pytest.mark.integration
+def test_down_to_zero_and_up_again(
+    scratch_db: ClickHouseSettings, goose: Goose, admin: Client
+) -> None:
+    expected = schema(admin, scratch_db)
+    goose(scratch_db, "down-to", "0")
+    assert databases(admin, scratch_db) == []
+    goose(scratch_db, "up")
+    assert schema(admin, scratch_db) == expected
 
 
 @pytest.mark.integration

@@ -19,6 +19,7 @@ GOOSE                 := $(TOOLS_DIR)/goose-$(GOOSE_VERSION)
 
 # For now every migration target works on ClickHouse.
 MIGRATIONS_DIR ?= migrations/clickhouse
+GOOSE_TABLE    ?= default.goose_db_version
 
 PY_DIR ?= generator
 UV     := uv run --directory $(PY_DIR)
@@ -96,9 +97,11 @@ $(GOOSE):
 # -env=none: goose would otherwise read .env itself, looking for GOOSE_* vars.
 GOOSE_CH = set -a && . "$(abspath $(ENV_FILE))" && \
 	CLICKHOUSE_DB="$${CLICKHOUSE_DB:-antifraud}" && \
-	CLICKHOUSE_TRUTH_DB="$${CLICKHOUSE_TRUTH_DB:-antifraud_truth}" && set +a && \
-	$(GOOSE) -env=none -dir $(MIGRATIONS_DIR) clickhouse \
-	"clickhouse://$${CLICKHOUSE_USER:-default}:$${CLICKHOUSE_PASSWORD}@$${CLICKHOUSE_HOST:-localhost}:$${CLICKHOUSE_NATIVE_PORT:-9000}/$${CLICKHOUSE_DB}"
+	CLICKHOUSE_TRUTH_DB="$${CLICKHOUSE_TRUTH_DB:-antifraud_truth}" && \
+	GOOSE_DRIVER=clickhouse && \
+	GOOSE_DBSTRING="clickhouse://$${CLICKHOUSE_USER:-default}:$${CLICKHOUSE_PASSWORD}@$${CLICKHOUSE_HOST:-localhost}:$${CLICKHOUSE_NATIVE_PORT:-9000}/default" && \
+	GOOSE_TABLE="$(GOOSE_TABLE)" && set +a && \
+	$(GOOSE) -env=none -dir $(MIGRATIONS_DIR)
 
 migrate: $(ENV_FILE) $(GOOSE) ## Apply all pending migrations, needs make up
 	$(GOOSE_CH) up

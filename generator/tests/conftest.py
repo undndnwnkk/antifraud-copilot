@@ -4,16 +4,20 @@ import subprocess
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from urllib.parse import quote
+from uuid import uuid4
 
 import pytest
+from clickhouse_connect.driver.client import Client
 from dotenv import load_dotenv
 
 from generator.sink import ClickHouseSettings, get_clickhouse_client
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS_DIR = Path(os.environ.get("MIGRATIONS_DIR", REPO_ROOT / "migrations" / "clickhouse"))
-TEST_DB = "antifraud_test"
-TEST_TRUTH_DB = f"{TEST_DB}_truth"
+
+
+def version_table(settings: ClickHouseSettings) -> str:
+    return f"default.goose_{settings.database}"
 
 
 def run_goose(settings: ClickHouseSettings, *command: str) -> str:
@@ -21,17 +25,19 @@ def run_goose(settings: ClickHouseSettings, *command: str) -> str:
     if goose is None:
         pytest.fail("goose not found: run tests via make py-test-integration")
     native_port = os.environ.get("CLICKHOUSE_NATIVE_PORT", "9000")
-    dsn = (
-        f"clickhouse://{quote(settings.username, safe='')}:{quote(settings.password, safe='')}"
-        f"@{settings.host}:{native_port}/{settings.database}"
-    )
     env = {
         **os.environ,
         "CLICKHOUSE_DB": settings.database,
         "CLICKHOUSE_TRUTH_DB": settings.truth_database,
+        "GOOSE_DRIVER": "clickhouse",
+        "GOOSE_DBSTRING": (
+            f"clickhouse://{quote(settings.username, safe='')}:{quote(settings.password, safe='')}"
+            f"@{settings.host}:{native_port}/default"
+        ),
+        "GOOSE_TABLE": version_table(settings),
     }
     result = subprocess.run(
-        [goose, "-env=none", "-dir", str(MIGRATIONS_DIR), "clickhouse", dsn, *command],
+        [goose, "-env=none", "-dir", str(MIGRATIONS_DIR), *command],
         env=env,
         capture_output=True,
         text=True,
@@ -56,20 +62,30 @@ def migrations() -> list[Path]:
 def scratch_db() -> Iterator[ClickHouseSettings]:
     """A throwaway copy of the antifraud schema, so the test never touches real data."""
     load_dotenv(REPO_ROOT / ".env")
+    database = f"antifraud_test_{uuid4().hex[:12]}"
     settings = ClickHouseSettings.from_env(os.environ).model_copy(
-        update={"database": TEST_DB, "truth_database": TEST_TRUTH_DB}
+        update={"database": database, "truth_database": f"{database}_truth"}
     )
     admin = get_clickhouse_client(settings.model_copy(update={"database": "default"}))
-
-    def drop() -> None:
-        for database in (TEST_DB, TEST_TRUTH_DB):
-            admin.command(f"DROP DATABASE IF EXISTS {database}")
-
-    drop()
-    admin.command(f"CREATE DATABASE {TEST_DB}")
     try:
         run_goose(settings, "up")
         yield settings
     finally:
-        drop()
+        for db in (settings.database, settings.truth_database):
+            admin.command(f"DROP DATABASE IF EXISTS {db}")
+        admin.command(f"DROP TABLE IF EXISTS {version_table(settings)}")
         admin.close()
+
+
+@pytest.fixture
+def goose_table(scratch_db: ClickHouseSettings) -> str:
+    return version_table(scratch_db)
+
+
+@pytest.fixture
+def admin(scratch_db: ClickHouseSettings) -> Iterator[Client]:
+    client = get_clickhouse_client(scratch_db.model_copy(update={"database": "default"}))
+    try:
+        yield client
+    finally:
+        client.close()
