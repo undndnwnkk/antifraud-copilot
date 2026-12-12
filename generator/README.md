@@ -22,7 +22,7 @@ From `generator/` the same command is `uv run generator [flags]` (or `uv run pyt
 | `--clients`     | 1000                | number of clients                                          |
 | `--days`        | 30                  | days of history from 2026-11-01, at least 3                |
 | `--victim-rate` | 0.01                | share of clients hit by a fraud episode                    |
-| `--ch-url`      | `CLICKHOUSE_*` env  | `http://user:password@host:8123/database`, see below       |
+| `--ch-url`      | `CLICKHOUSE_*` env  | `http://user@host:8123/database`, see below                |
 | `--alerts`      | `data/alerts.jsonl` | where alerts go, as JSON Lines (gitignored)                |
 | `--dry-run`     | off                 | skip ClickHouse entirely                                   |
 
@@ -37,7 +37,8 @@ Exit codes: 0 done, 1 ClickHouse error (one line on stderr, no traceback), 2 bad
 Each run empties both tables and writes them again, so reruns never duplicate rows, and any past
 run can be rebuilt from its seed. Connection settings come from `CLICKHOUSE_*` in the environment or
 the repo's `.env`: `CLICKHOUSE_PASSWORD` is required, the rest default to the values in
-`.env.example`. `--ch-url` overrides them; its database also moves labels to `<database>_truth`
+`.env.example`. `--ch-url` overrides them, except the password: a URL with one is rejected, since
+flags show in the process list; its database also moves labels to `<database>_truth`
 (or `?truth_database=name`), so pointing at another database never touches the default labels.
 
 ## Develop

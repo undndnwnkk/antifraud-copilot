@@ -25,7 +25,7 @@ CLIENT = uuid4()
 HOME_DEVICE = uuid4()
 TIMEZONES = {CLIENT: "Europe/Moscow"}
 NOON_MSK = datetime(2026, 11, 10, 9, 0, tzinfo=UTC)
-NIGHT_MSK = datetime(2026, 11, 10, 0, 0, tzinfo=UTC)  # 03:00 in Moscow
+NIGHT_MSK = datetime(2026, 11, 10, 0, 0, tzinfo=UTC)
 
 
 def pay(

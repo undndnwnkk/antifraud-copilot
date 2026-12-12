@@ -1,7 +1,6 @@
-CREATE DATABASE IF NOT EXISTS antifraud;
-CREATE DATABASE IF NOT EXISTS antifraud_truth;
-
-CREATE TABLE IF NOT EXISTS antifraud.payments (
+-- +goose ENVSUB ON
+-- +goose Up
+CREATE TABLE IF NOT EXISTS ${CLICKHOUSE_DB?set CLICKHOUSE_DB}.payments (
     id UUID,
     ts DateTime64(3, 'UTC'),
     client_id UUID,
@@ -18,13 +17,8 @@ CREATE TABLE IF NOT EXISTS antifraud.payments (
     CONSTRAINT id_is_set CHECK id != toUUID('00000000-0000-0000-0000-000000000000')
 )
 ENGINE = MergeTree
+PARTITION BY toYYYYMM(ts)
 ORDER BY (client_id, ts);
 
-CREATE TABLE IF NOT EXISTS antifraud_truth.fraud_labels (
-    payment_id UUID,
-    scenario LowCardinality(String),
-    case_id UUID,
-    client_id UUID
-)
-ENGINE = MergeTree
-ORDER BY case_id;
+-- +goose Down
+DROP TABLE IF EXISTS ${CLICKHOUSE_DB?set CLICKHOUSE_DB}.payments;

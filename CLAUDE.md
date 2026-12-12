@@ -8,9 +8,12 @@ Brief for AI assistants working in this repo. What the project is, architecture,
 - `internal/<service>/` — business logic of each service (`caseapi`, `gateway`, `ingest`, `scoring`).
 - `internal/platform/` — shared building blocks: `health` (`/healthz`), `httpserver` (PORT config, graceful shutdown), `logging` (slog JSON).
 - `agent/` — Python AI agent (LangGraph + Claude Agent SDK) that investigates cases.
+- `agent/queries/` — the agent's read-only SQL catalog, one query per file, future agent tools; rules and benchmark in its README.
 - `generator/` — Python generator of synthetic payments.
 - `api/` — API contracts.
 - `deploy/compose/` — local infra (docker compose) and Postgres init scripts.
+- `deploy/clickhouse/users.d/` — ClickHouse users from config: `agent.xml` defines the agent's read-only `agent_ro`.
+- `migrations/clickhouse/` — goose SQL migrations for ClickHouse (`make migrate-*`).
 - `scripts/` — dev scripts (`smoke.sh`).
 - `docs/` — design notes.
 - `bin/`, `.tools/` — build output and pinned tools, gitignored.
@@ -28,8 +31,10 @@ make smoke                 # end-to-end check of infra + gateway, needs make up
 make clean                 # stops infra and DELETES its volumes
 make py-lint py-test       # Python: ruff check + format check + mypy, pytest
 make py-fmt                # Python: ruff --fix + ruff format
-make py-test-integration   # Python tests marked integration, needs make up
+make py-test-integration   # Python tests marked integration, needs make up, make migrate and make gen
 make gen                   # generate payments into ClickHouse, needs make up; GEN_ARGS="--seed 7 --dry-run"
+make migrate               # apply pending ClickHouse migrations, needs make up; make migrate-status / migrate-down
+make migrate-create NAME=add_merchants   # new goose SQL migration in migrations/clickhouse/
 ```
 
 ## Conventions
@@ -39,6 +44,7 @@ make gen                   # generate payments into ClickHouse, needs make up; G
 - **Logging:** `log/slog` only, key-value pairs (`log.Info("case created", "case_id", id)`); no `fmt.Println` or `log.Printf`. Logger comes from `internal/platform/logging`.
 - **Context:** `ctx context.Context` is the first argument of anything that does I/O or may block. Pass the caller's ctx down; don't create `context.Background()` inside handlers.
 - **Imports:** goimports groups this module last (`github.com/undndnwnkk/antifraud-copilot/...`); `make fmt` does it.
+- **Comments:** none in code, docstrings included: names and tests carry the meaning, docs go to `README.md`, `docs/` or this file. Tool directives stay (`# fmt: skip`, `# shellcheck`, `//nolint`, `-- +goose`, `## help` in the Makefile).
 - **Commits:** Conventional Commits `type(scope): summary` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`). One logical change per commit. No `Co-Authored-By` or other AI attribution.
 
 ## Python
@@ -51,11 +57,21 @@ make gen                   # generate payments into ClickHouse, needs make up; G
 - **Money:** `int` in kopecks, same as Go. Never `float` for amounts, not even in tests or JSON.
 - **Dependencies:** add only when used (`uv add <pkg>`, dev: `uv add --dev <pkg>`).
 
+## ClickHouse
+
+- **Databases.** `antifraud` holds what the agent may read: `payments` (partitioned by month, `ORDER BY (client_id, ts)`) and `client_daily`, daily spending per client filled by the materialized view `client_daily_mv`. `antifraud_truth` holds `fraud_labels`, the answers for evals and tests; it is a separate database so that a grant on `antifraud.*` can never reveal them. `default` holds goose's `goose_db_version`.
+- **Migrations.** Schema lives only in `migrations/clickhouse/`, applied by goose: `make migrate`, `make migrate-status`, `make migrate-down`. Add a change with `make migrate-create NAME=...`, which takes the next number; never edit a migration that has been applied anywhere, write a new one. ClickHouse has no transactional DDL, so use `CREATE ... IF NOT EXISTS` and `DROP ... IF EXISTS`, which keeps a half-applied migration safe to rerun. Database names come from env via `-- +goose ENVSUB ON` (`${CLICKHOUSE_DB}`, `${CLICKHOUSE_TRUTH_DB}`), so integration tests apply the same files to scratch databases. goose connects to `default` and keeps its version table there, outside `antifraud`.
+- **Materialized views** see only rows inserted after they exist, there is no backfill: after a migration adds one, run `make gen`. `TRUNCATE` of the source table does not reach the target, so the generator empties `client_daily` itself. Read `client_daily` with `GROUP BY client_id, day` and `-Merge`; average check is `sum_kopecks / approved_cnt`; `day` is the UTC date.
+- **Agent user.** The agent connects as `agent_ro` (`CH_AGENT_USER`, `CH_AGENT_PASSWORD`): profile `agent_profile` with `readonly = 1` (no writes, no `SET`), `max_execution_time = 5`, `max_result_rows = 10000`, `max_memory_usage` ~500 MB, and `SELECT` on `antifraud.*` only. It is defined in `deploy/clickhouse/users.d/agent.xml`, not in a migration, because users are server-wide while migrations run per database. Its password comes from the container env via `from_env`; after changing it or the XML run `make down && make up`. Compose mounts that one file, not the whole `users.d/`, since the image writes `default-user.xml` there at startup.
+- **Agent queries** live in `agent/queries/*.sql`, one query per file, each a future agent tool: ClickHouse parameters `{name:Type}` only, a `client_id` filter, a fixed `LIMIT`, no database prefix. Rules and timings: `agent/queries/README.md`; tests: `generator/tests/test_agent_queries.py`.
+- **Benchmarks:** `docs/benchmarks.md`.
+
 ## Never
 
 - Commit `.env`. New settings go to `.env.example` with a safe default, and are read from env in code.
 - Touch another owner's DB schema: `cases` belongs to case-api, `keycloak` to Keycloak. Only change tables of the service you work on, via its migrations.
 - Give the agent write access to ClickHouse: its tools are read-only SQL.
+- Build agent SQL from strings: queries live in `agent/queries/*.sql` with ClickHouse parameters `{name:Type}`, filter by `client_id`, and end in a `LIMIT`.
 - Give the agent access to the `antifraud_truth` database: fraud labels live there for evals only; grant it `antifraud` alone.
 - Let code approve or reject a case. Only a human analyst decides; the agent and scoring only suggest.
 
@@ -64,7 +80,7 @@ make gen                   # generate payments into ClickHouse, needs make up; G
 - Do not set `PORT` in `.env`: every Go service reads it, they would all bind the same port. Defaults: gateway 8080, ingest 8081, scoring 8082, case-api 8083.
 - Postgres listens on host port **5433**, not 5432.
 - Kafka: from the host use `localhost:9092`; from containers `kafka:29092`.
-- The Postgres and ClickHouse init scripts (`deploy/compose/postgres/init/`, `deploy/clickhouse/init/`) run only on an empty volume. After changing DB credentials or init SQL: `make clean && make up`.
+- The Postgres init scripts (`deploy/compose/postgres/init/`) run only on an empty volume. After changing DB credentials or init SQL: `make clean && make up && make migrate`.
 
 ## How to verify changes
 

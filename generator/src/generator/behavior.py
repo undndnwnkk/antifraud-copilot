@@ -97,10 +97,12 @@ def outgoing_operation(mcc: str) -> Operation:
     return Operation.PURCHASE
 
 
+STATUS_BITS = 53
+
+
 def decide_status(payment_id: UUID, decline_rate: float) -> PaymentStatus:
-    """Derived from the payment id, so it draws nothing from the generator's random stream."""
-    declined = random.Random(payment_id.int).random() < decline_rate
-    return PaymentStatus.DECLINED if declined else PaymentStatus.APPROVED
+    share = (payment_id.int & ((1 << STATUS_BITS) - 1)) / (1 << STATUS_BITS)
+    return PaymentStatus.DECLINED if share < decline_rate else PaymentStatus.APPROVED
 
 
 def transfer_in(

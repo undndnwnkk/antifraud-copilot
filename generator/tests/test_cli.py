@@ -1,8 +1,12 @@
 import os
 import re
+import subprocess
+import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from clickhouse_connect.driver.exceptions import DatabaseError
 
 from generator.cli import (
     EXIT_CLICKHOUSE,
@@ -14,7 +18,7 @@ from generator.cli import (
     render,
     run,
 )
-from generator.models import FraudScenario
+from generator.models import FraudLabel, FraudScenario, Payment
 from generator.sink import (
     PAYMENTS_TABLE,
     ClickHouseSettings,
@@ -46,6 +50,43 @@ def test_same_seed_gives_same_payment_ids() -> None:
     assert first.payments
     assert [p.id for p in first.payments] == [p.id for p in second.payments]
     assert first.labels == second.labels
+
+
+DATASET_DIGEST = """
+import hashlib
+import sys
+from pathlib import Path
+
+from generator.cli import RunConfig, run
+from generator.sink import DryRunSink
+
+alerts = Path(sys.argv[1])
+sink = DryRunSink()
+run(RunConfig(seed=7, clients=60, days=6, victim_rate=0.2, alerts_path=alerts), sink)
+digest = hashlib.sha256()
+for item in [*sink.payments, *sink.labels]:
+    digest.update(item.model_dump_json().encode())
+digest.update(alerts.read_bytes())
+print(digest.hexdigest())
+"""
+
+
+def dataset_digest(hash_seed: str, alerts: Path) -> str:
+    result = subprocess.run(
+        [sys.executable, "-c", DATASET_DIGEST, str(alerts)],
+        env={**os.environ, "PYTHONHASHSEED": hash_seed},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout.strip()
+
+
+def test_whole_dataset_is_reproducible_across_processes(tmp_path: Path) -> None:
+    first = dataset_digest("1", tmp_path / "first.jsonl")
+    second = dataset_digest("2", tmp_path / "second.jsonl")
+    assert len(first) == 64
+    assert first == second
 
 
 def test_other_seed_gives_other_payment_ids() -> None:
@@ -82,6 +123,19 @@ def test_alerts_written_where_asked(tmp_path: Path) -> None:
     assert len(path.read_text().splitlines()) == report.alerts
 
 
+class FailingSink:
+    def write(self, payments: Sequence[Payment], labels: Sequence[FraudLabel]) -> Stored | None:
+        raise DatabaseError("sink is down")
+
+
+def test_alerts_stay_untouched_when_sink_fails(tmp_path: Path) -> None:
+    path = tmp_path / "alerts.jsonl"
+    path.write_text("previous run\n")
+    with pytest.raises(DatabaseError):
+        run(SMALL.model_copy(update={"alerts_path": path}), FailingSink())
+    assert path.read_text() == "previous run\n"
+
+
 @pytest.mark.parametrize(
     ("flags", "field"),
     [(["--days", "2"], "days"), (["--clients", "0"], "clients"), (["--victim-rate", "0"], "rate")],
@@ -97,13 +151,14 @@ def test_bad_flags_exit_with_usage_error(
 
 def test_bad_ch_url_exits_with_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--ch-url", "ftp://localhost", "--clients", "5", "--days", "3"]) == EXIT_USAGE
-    assert "http://user:password@host" in capsys.readouterr().err
+    assert "http://user@host" in capsys.readouterr().err
 
 
 def test_unreachable_clickhouse_is_one_short_line(
-    capsys: pytest.CaptureFixture[str], tmp_path: Path
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    url = "http://default:hunter2@127.0.0.1:1/antifraud"
+    monkeypatch.setenv("CLICKHOUSE_PASSWORD", "hunter2")
+    url = "http://default@127.0.0.1:1/antifraud"
     code = main(["--ch-url", url, "--clients", "5", "--days", "3", "--alerts", str(tmp_path / "a")])
 
     assert code == EXIT_CLICKHOUSE

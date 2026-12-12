@@ -37,16 +37,16 @@ cp .env.example .env && make up && make smoke
 
 `make up` waits until every container is healthy; `make smoke` checks each one end to end and prints ✓/✗. Other targets: `make help`.
 
-Fill ClickHouse with synthetic payments (requires [uv](https://docs.astral.sh/uv/)): `make gen`. It prints a report and is safe to rerun: the tables are emptied before each write. See [generator/README.md](generator/README.md) for flags.
+Create the ClickHouse schema with `make migrate` (goose; safe to rerun, `make migrate-status` shows what is applied), then fill it with synthetic payments (requires [uv](https://docs.astral.sh/uv/)): `make gen`. It prints a report and is safe to rerun: the tables are emptied before each write. See [generator/README.md](generator/README.md) for flags.
 
-Changed DB credentials in `.env` after the first `make up`? Run `make clean` (deletes volumes): the Postgres and ClickHouse init scripts run only on an empty volume.
+Changed DB credentials in `.env` after the first `make up`? Run `make clean && make up && make migrate` (deletes volumes): the Postgres init scripts run only on an empty volume.
 
 ## Ports
 
 | Service           | Host port       | Notes                                         |
 |-------------------|-----------------|-----------------------------------------------|
 | Kafka             | 9092            | from containers: `kafka:29092`                |
-| ClickHouse        | 8123 / 9000     | HTTP / native, user `default`                 |
+| ClickHouse        | 8123 / 9000     | HTTP / native, users `default`, `agent_ro`    |
 | Redis             | 6379            | password auth                                 |
 | Postgres          | 5433            | DBs `cases`, `keycloak`                       |
 | Keycloak          | 8180            | admin console: http://localhost:8180          |

@@ -1,8 +1,3 @@
-"""One command for a whole run: world, payments, fraud, alerts, sink, then a report.
-
-Reruns do not duplicate data: the ClickHouse sink empties its tables before writing.
-"""
-
 import argparse
 import logging
 import os
@@ -71,7 +66,6 @@ class Report(BaseModel):
 
 
 def run(config: RunConfig, sink: Sink) -> Report:
-    """Generates a dataset from config.seed and hands it to sink."""
     stages: dict[str, float] = {}
     with _stage(stages, "world"):
         world = build_world(config.seed, config.clients)
@@ -91,10 +85,10 @@ def run(config: RunConfig, sink: Sink) -> Report:
         )
     with _stage(stages, "alerts"):
         alerts = detect(payments, {c.id: c.timezone for c in world.clients})
-        if config.alerts_path is not None:
-            write_alerts(alerts, config.alerts_path)
     with _stage(stages, "sink"):
         stored = sink.write(payments, labels)
+        if config.alerts_path is not None:
+            write_alerts(alerts, config.alerts_path)
 
     episodes = episodes_by_scenario(labels)
     return Report(
@@ -159,7 +153,8 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--ch-url",
         metavar="URL",
-        help="http://user:password@host:8123/database, labels go to <database>_truth"
+        help="http://user@host:8123/database, password from CLICKHOUSE_PASSWORD;"
+        " labels go to <database>_truth"
         " unless ?truth_database=name; default: CLICKHOUSE_* from env or .env",
     )
     parser.add_argument(

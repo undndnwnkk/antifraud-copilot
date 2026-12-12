@@ -33,7 +33,7 @@ from generator.sink import (
 from generator.world import build_world, stage_rng
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-INIT_SQL = REPO_ROOT / "deploy" / "clickhouse" / "init" / "001_raw.sql"
+PAYMENTS_SQL = REPO_ROOT / "migrations" / "clickhouse" / "00002_payments.sql"
 
 
 class FakeClient:
@@ -77,7 +77,7 @@ def test_columns_follow_model_fields() -> None:
 
 
 def schema_column(name: str) -> str:
-    match = re.search(rf"^\s+{name} (.+?),?$", INIT_SQL.read_text(), re.MULTILINE)
+    match = re.search(rf"^\s+{name} (.+?),?$", PAYMENTS_SQL.read_text(), re.MULTILINE)
     assert match
     return match.group(1)
 
@@ -181,17 +181,23 @@ def test_settings_reject_bad_port(port: str) -> None:
 def test_ch_url_overrides_env_parts() -> None:
     settings = ClickHouseSettings.from_env(
         {**PASSWORD, "CLICKHOUSE_TRUTH_DB": "antifraud_truth"},
-        url="http://reader:p%40ss@ch.local:18123/analytics",
+        url="http://reader@ch.local:18123/analytics",
     )
     assert settings.model_dump() == {
         "host": "ch.local",
         "port": 18123,
         "username": "reader",
-        "password": "p@ss",
+        "password": "secret",
         "database": "analytics",
         "truth_database": "analytics_truth",
     }
     assert settings.url() == "http://reader@ch.local:18123/analytics"
+
+
+@pytest.mark.parametrize("url", ["http://reader:p%40ss@ch.local", "http://reader:@ch.local"])
+def test_ch_url_rejects_password(url: str) -> None:
+    with pytest.raises(ValueError, match="CLICKHOUSE_PASSWORD"):
+        ClickHouseSettings.from_env(PASSWORD, url=url)
 
 
 def test_ch_url_keeps_env_for_parts_it_lacks() -> None:
@@ -238,7 +244,16 @@ def test_ch_url_must_be_http(url: str) -> None:
                 "DB::Exception: Database nope does not exist. (UNKNOWN_DATABASE) "
                 "(for url http://localhost:8123)"
             ),
-            "Database nope does not exist. (UNKNOWN_DATABASE)",
+            "Database nope does not exist. (UNKNOWN_DATABASE); run make migrate",
+        ),
+        (
+            DatabaseError(
+                "Received ClickHouse exception, code: 60, server response: Code: 60. "
+                "DB::Exception: Unknown table expression identifier 'payments' in scope "
+                "SELECT count() FROM payments. (UNKNOWN_TABLE) (for url http://localhost:8123)"
+            ),
+            "Unknown table expression identifier 'payments' in scope "
+            "SELECT count() FROM payments. (UNKNOWN_TABLE); run make migrate",
         ),
         (DatabaseError("something odd\nmore"), "something odd"),
     ],
@@ -275,7 +290,11 @@ def test_replace_dataset_round_trip_without_duplicates(
             "SELECT name FROM system.tables WHERE database = %(db)s",
             parameters={"db": scratch_db.database},
         ).result_rows
-        assert tables == [("payments",)]
+        assert sorted(str(name) for (name,) in tables) == [
+            "client_daily",
+            "client_daily_mv",
+            "payments",
+        ]
 
         sample = next(p for p in payments if p.device_id is None)
         stored = client.query(
