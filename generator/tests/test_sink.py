@@ -1,14 +1,12 @@
-import os
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
-from clickhouse_connect.driver.exceptions import DatabaseError
-from dotenv import load_dotenv
+from clickhouse_connect.driver.exceptions import DatabaseError, OperationalError
 from pydantic import ValidationError
 
 from generator import sink
@@ -20,7 +18,9 @@ from generator.sink import (
     LABEL_COLUMNS,
     PAYMENT_COLUMNS,
     ClickHouseSettings,
+    DryRunSink,
     count_rows,
+    describe_error,
     fraud_by_scenario,
     get_clickhouse_client,
     label_to_tuple,
@@ -34,8 +34,6 @@ from generator.world import build_world, stage_rng
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 INIT_SQL = REPO_ROOT / "deploy" / "clickhouse" / "init" / "001_raw.sql"
-TEST_DB = "antifraud_test"
-TEST_TRUTH_DB = "antifraud_test_truth"
 
 
 class FakeClient:
@@ -180,23 +178,80 @@ def test_settings_reject_bad_port(port: str) -> None:
         ClickHouseSettings.from_env({**PASSWORD, "CLICKHOUSE_HTTP_PORT": port})
 
 
-@pytest.fixture
-def scratch_db() -> Iterator[ClickHouseSettings]:
-    """A throwaway copy of the antifraud schema, so the test never touches real data."""
-    load_dotenv(REPO_ROOT / ".env")
-    settings = ClickHouseSettings.from_env(os.environ).model_copy(
-        update={"database": TEST_DB, "truth_database": TEST_TRUTH_DB}
+def test_ch_url_overrides_env_parts() -> None:
+    settings = ClickHouseSettings.from_env(
+        {**PASSWORD, "CLICKHOUSE_TRUTH_DB": "antifraud_truth"},
+        url="http://reader:p%40ss@ch.local:18123/analytics",
     )
-    admin = get_clickhouse_client(settings.model_copy(update={"database": "default"}))
-    schema = INIT_SQL.read_text().replace("antifraud", TEST_DB)
-    for statement in filter(str.strip, schema.split(";")):
-        admin.command(statement)
-    try:
-        yield settings
-    finally:
-        for database in (TEST_DB, TEST_TRUTH_DB):
-            admin.command(f"DROP DATABASE IF EXISTS {database}")
-        admin.close()
+    assert settings.model_dump() == {
+        "host": "ch.local",
+        "port": 18123,
+        "username": "reader",
+        "password": "p@ss",
+        "database": "analytics",
+        "truth_database": "analytics_truth",
+    }
+    assert settings.url() == "http://reader@ch.local:18123/analytics"
+
+
+def test_ch_url_keeps_env_for_parts_it_lacks() -> None:
+    env = {**PASSWORD, "CLICKHOUSE_TRUTH_DB": "labels"}
+    settings = ClickHouseSettings.from_env(env, url="http://ch.local")
+    assert (settings.host, settings.port, settings.password) == ("ch.local", 8123, "secret")
+    assert settings.truth_database == "labels"
+
+
+def test_ch_url_can_name_truth_database() -> None:
+    url = "http://ch.local/analytics?truth_database=answers"
+    assert ClickHouseSettings.from_env(PASSWORD, url=url).truth_database == "answers"
+
+
+@pytest.mark.parametrize("url", ["ftp://ch.local", "ch.local:8123", "http://"])
+def test_ch_url_must_be_http(url: str) -> None:
+    with pytest.raises(ValueError, match="http://"):
+        ClickHouseSettings.from_env(PASSWORD, url=url)
+
+
+@pytest.mark.parametrize(
+    ("err", "expected"),
+    [
+        (
+            OperationalError(
+                "Error HTTPConnectionPool(host='localhost', port=1): Max retries exceeded "
+                "(Caused by NewConnectionError(\"HTTPConnection(host='localhost', port=1): "
+                'Failed to establish a new connection: [Errno 111] Connection refused")) '
+                "executing HTTP request attempt 1 (http://localhost:1)"
+            ),
+            "server unreachable (Connection refused)",
+        ),
+        (
+            DatabaseError(
+                "Received ClickHouse exception, code: 194, server response: Code: 194. "
+                "DB::Exception: default: Authentication failed: password is incorrect\n\n"
+                "If you use ClickHouse Cloud, the password can be reset"
+            ),
+            "default: Authentication failed: password is incorrect",
+        ),
+        (
+            DatabaseError(
+                "Received ClickHouse exception, code: 81, server response: Code: 81. "
+                "DB::Exception: Database nope does not exist. (UNKNOWN_DATABASE) "
+                "(for url http://localhost:8123)"
+            ),
+            "Database nope does not exist. (UNKNOWN_DATABASE)",
+        ),
+        (DatabaseError("something odd\nmore"), "something odd"),
+    ],
+)
+def test_describe_error_keeps_one_line(err: DatabaseError, expected: str) -> None:
+    assert describe_error(err) == expected
+
+
+def test_dry_run_sink_keeps_dataset_and_stores_nothing() -> None:
+    sink = DryRunSink()
+    payments, labels = [make_payment()], [make_label()]
+    assert sink.write(payments, labels) is None
+    assert (sink.payments, sink.labels) == (payments, labels)
 
 
 @pytest.mark.integration
@@ -209,14 +264,16 @@ def test_replace_dataset_round_trip_without_duplicates(
     client = get_clickhouse_client(scratch_db)
     try:
         for _ in range(2):
-            written = replace_dataset(client, payments, labels, TEST_TRUTH_DB)
+            written = replace_dataset(client, payments, labels, scratch_db.truth_database)
             assert written == (len(payments), len(labels))
             assert count_rows(client, "payments") == len(payments)
-            assert count_rows(client, labels_table(TEST_TRUTH_DB)) == len(labels)
+            assert count_rows(client, labels_table(scratch_db.truth_database)) == len(labels)
 
-        assert sum(s.payments for s in fraud_by_scenario(client, TEST_TRUTH_DB)) == len(labels)
+        by_scenario = fraud_by_scenario(client, scratch_db.truth_database)
+        assert sum(s.payments for s in by_scenario) == len(labels)
         tables = client.query(
-            "SELECT name FROM system.tables WHERE database = %(db)s", parameters={"db": TEST_DB}
+            "SELECT name FROM system.tables WHERE database = %(db)s",
+            parameters={"db": scratch_db.database},
         ).result_rows
         assert tables == [("payments",)]
 

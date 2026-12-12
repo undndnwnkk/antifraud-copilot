@@ -1,13 +1,17 @@
 """Writes generated payments and fraud labels to ClickHouse."""
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from itertools import batched
-from typing import NamedTuple, Protocol
+from types import TracebackType
+from typing import NamedTuple, Protocol, Self
+from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import UUID
 
 import clickhouse_connect
 from clickhouse_connect.driver.client import Client
+from clickhouse_connect.driver.exceptions import ClickHouseError
 from pydantic import BaseModel, ConfigDict, Field
 
 from generator.models import FraudLabel, FraudScenario, Payment
@@ -55,12 +59,24 @@ class ClickHouseSettings(BaseModel):
     truth_database: str = Field(default="antifraud_truth", validation_alias="CLICKHOUSE_TRUTH_DB")
 
     @classmethod
-    def from_env(cls, env: Mapping[str, str]) -> "ClickHouseSettings":
+    def from_env(cls, env: Mapping[str, str], url: str | None = None) -> "ClickHouseSettings":
         """Unset or blank variables fall back to defaults; missing or malformed ones raise
-        ValidationError naming the variable."""
+        ValidationError naming the variable.
+
+        A url like http://user:password@host:8123/database overrides the parts it has. Its
+        database also moves labels to <database>_truth, or to ?truth_database=name, so that
+        pointing at another database never touches the default labels.
+        """
         names = {field.validation_alias for field in cls.model_fields.values()}
         values = {name: value.strip() for name, value in env.items() if name in names}
-        return cls.model_validate({name: value for name, value in values.items() if value})
+        values = {name: value for name, value in values.items() if value}
+        if url is not None:
+            values.update(_url_values(url))
+        return cls.model_validate(values)
+
+    def url(self) -> str:
+        """Where the client connects, without the password, safe to print."""
+        return f"http://{self.username}@{self.host}:{self.port}/{self.database}"
 
 
 class Inserter(Protocol):
@@ -69,6 +85,63 @@ class Inserter(Protocol):
     def insert(
         self, table: str, data: Sequence[Sequence[object]], column_names: Sequence[str]
     ) -> object: ...
+
+
+class Stored(NamedTuple):
+    payments: int
+    labels: int
+
+
+class Sink(Protocol):
+    """Where a generated dataset goes. Returns the row counts stored, or None if nothing was."""
+
+    def write(self, payments: Sequence[Payment], labels: Sequence[FraudLabel]) -> Stored | None: ...
+
+
+class ClickHouseSink:
+    """Replaces the dataset in ClickHouse and reads the row counts back."""
+
+    def __init__(self, client: Client, truth_database: str) -> None:
+        self._client = client
+        self._truth_database = truth_database
+
+    @classmethod
+    def connect(cls, settings: "ClickHouseSettings") -> Self:
+        return cls(get_clickhouse_client(settings), settings.truth_database)
+
+    def write(self, payments: Sequence[Payment], labels: Sequence[FraudLabel]) -> Stored:
+        replace_dataset(self._client, payments, labels, self._truth_database)
+        return Stored(
+            count_rows(self._client, PAYMENTS_TABLE),
+            count_rows(self._client, labels_table(self._truth_database)),
+        )
+
+    def close(self) -> None:
+        self._client.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
+
+
+class DryRunSink:
+    """Keeps the last dataset in memory instead of writing it anywhere."""
+
+    def __init__(self) -> None:
+        self.payments: list[Payment] = []
+        self.labels: list[FraudLabel] = []
+
+    def write(self, payments: Sequence[Payment], labels: Sequence[FraudLabel]) -> Stored | None:
+        self.payments = list(payments)
+        self.labels = list(labels)
+        return None
 
 
 class Written(NamedTuple):
@@ -170,6 +243,40 @@ def fraud_by_scenario(client: Client, truth_database: str) -> list[ScenarioStats
         ScenarioStats(FraudScenario(scenario), int(episodes), int(payments))
         for scenario, episodes, payments in result.result_rows
     ]
+
+
+def describe_error(err: ClickHouseError) -> str:
+    """One line out of the client's multi-line error text."""
+    text = str(err)
+    if match := _NO_CONNECTION.search(text):
+        return f"server unreachable ({match.group(1).strip()})"
+    if match := _DB_EXCEPTION.search(text):
+        return match.group(1).strip()
+    first_line = text.strip().splitlines()[0] if text.strip() else type(err).__name__
+    return first_line[:200]
+
+
+_NO_CONNECTION = re.compile(r"Failed to establish a new connection: \[Errno \d+\] ([^\"')]+)")
+_DB_EXCEPTION = re.compile(r"DB::Exception: (.+?)(?: \(for url [^)]*\))?$", re.MULTILINE)
+
+
+def _url_values(url: str) -> dict[str, str]:
+    parts = urlsplit(url)
+    if parts.scheme != "http" or not parts.hostname:
+        raise ValueError("ClickHouse URL must look like http://user:password@host:8123/database")
+    values = {"CLICKHOUSE_HOST": parts.hostname}
+    if parts.port is not None:
+        values["CLICKHOUSE_HTTP_PORT"] = str(parts.port)
+    if parts.username:
+        values["CLICKHOUSE_USER"] = unquote(parts.username)
+    if parts.password:
+        values["CLICKHOUSE_PASSWORD"] = unquote(parts.password)
+    if database := parts.path.strip("/"):
+        values["CLICKHOUSE_DB"] = database
+        values["CLICKHOUSE_TRUTH_DB"] = f"{database}_truth"
+    if truth := parse_qs(parts.query).get("truth_database"):
+        values["CLICKHOUSE_TRUTH_DB"] = truth[-1]
+    return values
 
 
 def _write(
