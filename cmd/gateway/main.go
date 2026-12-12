@@ -31,7 +31,7 @@ func main() {
 }
 
 func run(log *slog.Logger) error {
-	_ = godotenv.Load() // optional .env for local runs
+	_ = godotenv.Load()
 
 	cfg, err := httpserver.LoadConfig(defaultPort)
 	if err != nil {

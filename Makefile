@@ -9,15 +9,12 @@ SERVICES := $(notdir $(wildcard $(CMD_DIR)/*))
 LDFLAGS    ?= -s -w
 GOTESTARGS ?= -count=1
 
-# Tooling is installed into the repo, versioned by file name, so bumping the
-# version below triggers a reinstall on the next target that uses the tool.
 TOOLS_DIR             := $(CURDIR)/.tools
 GOLANGCI_LINT_VERSION ?= v2.16.0
 GOLANGCI_LINT         := $(TOOLS_DIR)/golangci-lint-$(GOLANGCI_LINT_VERSION)
 GOOSE_VERSION         ?= v3.30.2
 GOOSE                 := $(TOOLS_DIR)/goose-$(GOOSE_VERSION)
 
-# For now every migration target works on ClickHouse.
 MIGRATIONS_DIR ?= migrations/clickhouse
 GOOSE_TABLE    ?= default.goose_db_version
 
@@ -29,7 +26,6 @@ COMPOSE_FILE ?= deploy/compose/docker-compose.yml
 ENV_FILE     ?= .env
 COMPOSE      := docker compose --env-file $(ENV_FILE) -f $(COMPOSE_FILE)
 
-# Fails with a helpful message if $(1) is not a directory under cmd/.
 define require_service
 	@test -d "$(CMD_DIR)/$(1)" || { \
 		echo "error: unknown service '$(1)'; available: $(SERVICES)" >&2; \
@@ -48,8 +44,6 @@ help: ## Show this help
 	@echo
 	@echo "Services: $(SERVICES)"
 
-## ---------- Build & run ----------
-
 build: $(addprefix build-,$(SERVICES)) ## Build all services into bin/
 
 build-%: ## Build a single service, e.g. make build-gateway
@@ -61,8 +55,6 @@ build-%: ## Build a single service, e.g. make build-gateway
 run-%: ## Run a service locally, e.g. make run-scoring
 	$(call require_service,$*)
 	$(GO) run ./$(CMD_DIR)/$*
-
-## ---------- Quality ----------
 
 test: ## Run unit tests (extra flags via GOTESTARGS="-race -v")
 	$(GO) test $(GOTESTARGS) ./...
@@ -91,10 +83,6 @@ $(GOOSE):
 	GOBIN=$(TOOLS_DIR) $(GO) install github.com/pressly/goose/v3/cmd/goose@$(GOOSE_VERSION)
 	@mv $(TOOLS_DIR)/goose $@
 
-## ---------- Migrations (goose, ClickHouse) ----------
-
-# Loads $(ENV_FILE) and runs goose against ClickHouse over the native protocol.
-# -env=none: goose would otherwise read .env itself, looking for GOOSE_* vars.
 GOOSE_CH = set -a && . "$(abspath $(ENV_FILE))" && \
 	CLICKHOUSE_DB="$${CLICKHOUSE_DB:-antifraud}" && \
 	CLICKHOUSE_TRUTH_DB="$${CLICKHOUSE_TRUTH_DB:-antifraud_truth}" && \
@@ -116,8 +104,6 @@ migrate-create: $(GOOSE) ## Create an SQL migration, e.g. make migrate-create NA
 migrate-down: $(ENV_FILE) $(GOOSE) ## Roll back the last applied migration, needs make up
 	$(GOOSE_CH) down
 
-## ---------- Python (uv, PY_DIR=generator) ----------
-
 py-lint: ## Lint Python: ruff check, ruff format --check, mypy
 	$(UV) ruff check
 	$(UV) ruff format --check
@@ -135,8 +121,6 @@ gen: $(ENV_FILE) ## Generate payments into ClickHouse, needs make up; flags: GEN
 py-fmt: ## Format Python and apply ruff auto-fixes
 	$(UV) ruff check --fix
 	$(UV) ruff format
-
-## ---------- Local infra (docker compose) ----------
 
 $(ENV_FILE):
 	@echo "error: $(ENV_FILE) not found; create it: cp .env.example $(ENV_FILE)" >&2
@@ -159,8 +143,6 @@ smoke: $(ENV_FILE) ## Smoke-test running infra and gateway (run after make up)
 
 clean: $(ENV_FILE) ## Stop infra and DELETE its data volumes
 	$(COMPOSE) down -v
-
-## ---------- Housekeeping ----------
 
 clean-bin: ## Remove build artifacts
 	rm -rf $(BIN_DIR)

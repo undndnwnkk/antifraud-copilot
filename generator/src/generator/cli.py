@@ -1,8 +1,3 @@
-"""One command for a whole run: world, payments, fraud, alerts, sink, then a report.
-
-Reruns do not duplicate data: the ClickHouse sink empties its tables before writing.
-"""
-
 import argparse
 import logging
 import os
@@ -71,7 +66,6 @@ class Report(BaseModel):
 
 
 def run(config: RunConfig, sink: Sink) -> Report:
-    """Generates a dataset from config.seed and hands it to sink."""
     stages: dict[str, float] = {}
     with _stage(stages, "world"):
         world = build_world(config.seed, config.clients)

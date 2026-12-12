@@ -1,8 +1,3 @@
-"""Rule-based alerts: a stand-in for scoring until phase 6.
-
-Rules see payments only, never fraud labels: labels are used solely to measure recall.
-"""
-
 from collections import defaultdict, deque
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import datetime, timedelta
@@ -51,10 +46,6 @@ class Precision(NamedTuple):
 
 
 def detect(payments: Iterable[Payment], timezones: Mapping[UUID, str]) -> list[Alert]:
-    """Runs every rule over each client's payments in time order.
-
-    timezones maps client_id to the client's home timezone, used to tell night from day.
-    """
     by_client: dict[UUID, list[Payment]] = defaultdict(list)
     for payment in payments:
         by_client[payment.client_id].append(payment)
@@ -68,7 +59,6 @@ def detect(payments: Iterable[Payment], timezones: Mapping[UUID, str]) -> list[A
 
 
 def alert_precision(alerts: Iterable[Alert], labels: Iterable[FraudLabel]) -> Precision:
-    """Share of alerts raised on fraud payments: the number the agent is there to improve."""
     fraud_ids = {label.payment_id for label in labels}
     flags = [alert.payment_id in fraud_ids for alert in alerts]
     return Precision(on_fraud=sum(flags), total=len(flags))
@@ -77,7 +67,6 @@ def alert_precision(alerts: Iterable[Alert], labels: Iterable[FraudLabel]) -> Pr
 def episode_recall(
     alerts: Iterable[Alert], labels: Iterable[FraudLabel]
 ) -> dict[FraudScenario, Recall]:
-    """An episode (case_id) counts as caught when any of its payments raised an alert."""
     flagged = {alert.payment_id for alert in alerts}
     scenario_of: dict[UUID, FraudScenario] = {}
     caught: set[UUID] = set()
@@ -94,7 +83,6 @@ def episode_recall(
 
 
 def write_alerts(alerts: Iterable[Alert], path: Path) -> int:
-    """Writes alerts as JSON Lines, replacing the file. Returns the number written."""
     path.parent.mkdir(parents=True, exist_ok=True)
     written = 0
     with path.open("w", encoding="utf-8") as out:
@@ -112,8 +100,6 @@ def _client_alerts(history: Sequence[Payment], zone: ZoneInfo) -> Iterator[Alert
 
     for payment in history:
         outgoing = payment.operation is not Operation.TRANSFER_IN
-
-        # Integer form of amount > SPIKE_FACTOR * average, to keep money out of floats.
         if (
             outgoing
             and spent_count >= SPIKE_MIN_HISTORY

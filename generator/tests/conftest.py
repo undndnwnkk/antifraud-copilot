@@ -60,7 +60,6 @@ def migrations() -> list[Path]:
 
 @pytest.fixture
 def scratch_db() -> Iterator[ClickHouseSettings]:
-    """A throwaway copy of the antifraud schema, so the test never touches real data."""
     load_dotenv(REPO_ROOT / ".env")
     database = f"antifraud_test_{uuid4().hex[:12]}"
     settings = ClickHouseSettings.from_env(os.environ).model_copy(
