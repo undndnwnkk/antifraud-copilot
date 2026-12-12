@@ -125,23 +125,39 @@ def test_write_nothing_makes_no_insert() -> None:
     assert client.calls == []
 
 
+PASSWORD = {"CLICKHOUSE_PASSWORD": "secret"}
+
+
 def test_settings_defaults_match_env_example() -> None:
     lines = (REPO_ROOT / ".env.example").read_text().splitlines()
     example = dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
-    assert ClickHouseSettings.from_env(example) == ClickHouseSettings()
+    password_only = {"CLICKHOUSE_PASSWORD": example["CLICKHOUSE_PASSWORD"]}
+    assert ClickHouseSettings.from_env(example) == ClickHouseSettings.from_env(password_only)
+
+
+@pytest.mark.parametrize("env", [{}, {"CLICKHOUSE_PASSWORD": "  "}])
+def test_settings_require_password(env: dict[str, str]) -> None:
+    with pytest.raises(ValidationError, match="CLICKHOUSE_PASSWORD"):
+        ClickHouseSettings.from_env(env)
 
 
 def test_settings_read_env_and_ignore_blank_values() -> None:
     settings = ClickHouseSettings.from_env(
-        {"CLICKHOUSE_HOST": "ch.local", "CLICKHOUSE_HTTP_PORT": " 18123 ", "CLICKHOUSE_DB": " "}
+        {
+            **PASSWORD,
+            "CLICKHOUSE_HOST": "ch.local",
+            "CLICKHOUSE_HTTP_PORT": " 18123 ",
+            "CLICKHOUSE_DB": " ",
+        }
     )
     assert (settings.host, settings.port, settings.database) == ("ch.local", 18123, "antifraud")
+    assert settings.password == "secret"
 
 
 @pytest.mark.parametrize("port", ["abc", "0", "70000"])
 def test_settings_reject_bad_port(port: str) -> None:
-    with pytest.raises(ValidationError):
-        ClickHouseSettings.from_env({"CLICKHOUSE_HTTP_PORT": port})
+    with pytest.raises(ValidationError, match="CLICKHOUSE_HTTP_PORT"):
+        ClickHouseSettings.from_env({**PASSWORD, "CLICKHOUSE_HTTP_PORT": port})
 
 
 @pytest.fixture

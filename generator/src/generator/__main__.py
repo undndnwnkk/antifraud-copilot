@@ -3,6 +3,7 @@ import os
 from collections.abc import Sequence
 
 from dotenv import load_dotenv
+from pydantic import ValidationError
 
 from generator.alerts import ALERTS_PATH, detect, episode_recall, write_alerts
 from generator.behavior import generate_payments
@@ -48,7 +49,10 @@ def sink_to_clickhouse(world: World) -> None:
     )
 
     load_dotenv()
-    settings = ClickHouseSettings.from_env(os.environ)
+    try:
+        settings = ClickHouseSettings.from_env(os.environ)
+    except ValidationError as err:
+        raise SystemExit(f"ClickHouse settings, set them in .env:\n{err}") from err
     client = get_clickhouse_client(settings)
     try:
         written = replace_dataset(client, payments, labels, settings.truth_database)

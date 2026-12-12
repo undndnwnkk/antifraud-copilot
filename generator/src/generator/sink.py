@@ -32,15 +32,6 @@ PAYMENT_COLUMNS = (
 )
 LABEL_COLUMNS = ("payment_id", "scenario", "case_id", "client_id")
 
-ENV_VARS = {
-    "host": "CLICKHOUSE_HOST",
-    "port": "CLICKHOUSE_HTTP_PORT",
-    "username": "CLICKHOUSE_USER",
-    "password": "CLICKHOUSE_PASSWORD",
-    "database": "CLICKHOUSE_DB",
-    "truth_database": "CLICKHOUSE_TRUTH_DB",
-}
-
 type PaymentRow = tuple[
     UUID, datetime, UUID, UUID, UUID, UUID | None, str, UUID | None, int, str, str, str
 ]
@@ -48,22 +39,27 @@ type LabelRow = tuple[UUID, str, UUID, UUID]
 
 
 class ClickHouseSettings(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    """Each field is read from the environment variable named by its alias.
 
-    host: str = "localhost"
-    port: int = Field(default=8123, ge=1, le=65535)
-    username: str = "default"
-    password: str = "clickhouse"
-    database: str = "antifraud"
-    truth_database: str = "antifraud_truth"
+    The password has no default: secrets live in .env, not in code.
+    """
+
+    model_config = ConfigDict(frozen=True, validate_by_name=True, validate_by_alias=True)
+
+    host: str = Field(default="localhost", validation_alias="CLICKHOUSE_HOST")
+    port: int = Field(default=8123, ge=1, le=65535, validation_alias="CLICKHOUSE_HTTP_PORT")
+    username: str = Field(default="default", validation_alias="CLICKHOUSE_USER")
+    password: str = Field(validation_alias="CLICKHOUSE_PASSWORD")
+    database: str = Field(default="antifraud", validation_alias="CLICKHOUSE_DB")
+    truth_database: str = Field(default="antifraud_truth", validation_alias="CLICKHOUSE_TRUTH_DB")
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "ClickHouseSettings":
-        """Unset or blank variables fall back to defaults; malformed ones raise ValidationError."""
-        values = {
-            field: env[var].strip() for field, var in ENV_VARS.items() if env.get(var, "").strip()
-        }
-        return cls.model_validate(values)
+        """Unset or blank variables fall back to defaults; missing or malformed ones raise
+        ValidationError naming the variable."""
+        names = {field.validation_alias for field in cls.model_fields.values()}
+        values = {name: value.strip() for name, value in env.items() if name in names}
+        return cls.model_validate({name: value for name, value in values.items() if value})
 
 
 class Inserter(Protocol):
