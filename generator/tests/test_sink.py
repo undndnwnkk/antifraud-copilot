@@ -284,7 +284,11 @@ def test_replace_dataset_round_trip_without_duplicates(
             "SELECT name FROM system.tables WHERE database = %(db)s",
             parameters={"db": scratch_db.database},
         ).result_rows
-        assert tables == [("payments",)]
+        assert sorted(str(name) for (name,) in tables) == [
+            "client_daily",
+            "client_daily_mv",
+            "payments",
+        ]
 
         sample = next(p for p in payments if p.device_id is None)
         stored = client.query(

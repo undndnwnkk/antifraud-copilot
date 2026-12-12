@@ -19,6 +19,7 @@ from generator.models import FraudLabel, FraudScenario, Payment
 BATCH_SIZE = 10_000
 
 PAYMENTS_TABLE = "payments"
+CLIENT_DAILY_TABLE = "client_daily"
 LABELS_TABLE = "fraud_labels"
 PAYMENT_COLUMNS = (
     "id",
@@ -208,7 +209,7 @@ def write_labels(client: Inserter, labels: Iterable[FraudLabel], truth_database:
 
 
 def truncate(client: Client, truth_database: str) -> None:
-    for table in (PAYMENTS_TABLE, labels_table(truth_database)):
+    for table in (PAYMENTS_TABLE, CLIENT_DAILY_TABLE, labels_table(truth_database)):
         client.command(f"TRUNCATE TABLE {table}")
 
 
@@ -218,7 +219,7 @@ def replace_dataset(
     labels: Iterable[FraudLabel],
     truth_database: str,
 ) -> Written:
-    """Empties both tables, then writes, so a rerun does not duplicate rows.
+    """Empties the tables, then writes, so a rerun does not duplicate rows.
 
     Payments go first: a run that dies halfway leaves labels empty, not pointing at
     payments that were never written. Rerun the generator to recover.

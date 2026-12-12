@@ -85,6 +85,8 @@ def test_version_table_stays_outside_app_databases(
     scratch_db: ClickHouseSettings, admin: Client
 ) -> None:
     assert schema(admin, scratch_db) == [
+        (scratch_db.database, "client_daily"),
+        (scratch_db.database, "client_daily_mv"),
         (scratch_db.database, "payments"),
         (scratch_db.truth_database, "fraud_labels"),
     ]
