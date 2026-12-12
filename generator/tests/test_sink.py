@@ -1,10 +1,12 @@
 import os
+import re
 from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+from clickhouse_connect.driver.exceptions import DatabaseError
 from dotenv import load_dotenv
 from pydantic import ValidationError
 
@@ -72,6 +74,21 @@ def make_label() -> FraudLabel:
 def test_columns_follow_model_fields() -> None:
     assert list(PAYMENT_COLUMNS) == list(Payment.model_fields)
     assert set(LABEL_COLUMNS) == set(FraudLabel.model_fields)
+
+
+def schema_column(name: str) -> str:
+    match = re.search(rf"^\s+{name} (.+?),?$", INIT_SQL.read_text(), re.MULTILINE)
+    assert match
+    return match.group(1)
+
+
+def test_schema_operation_enum_matches_model() -> None:
+    values = re.findall(r"'(\w+)' = \d+", schema_column("operation"))
+    assert sorted(values) == sorted(Operation)
+
+
+def test_schema_payment_id_has_no_default() -> None:
+    assert schema_column("id") == "UUID"
 
 
 @pytest.mark.parametrize("device_id", [None, uuid4()])
@@ -208,5 +225,16 @@ def test_replace_dataset_round_trip_without_duplicates(
         expected = list(payment_to_tuple(sample))
         expected[1] = sample.ts.replace(tzinfo=None)
         assert [list(row) for row in stored] == [expected]
+    finally:
+        client.close()
+
+
+@pytest.mark.integration
+def test_payment_without_id_is_rejected(scratch_db: ClickHouseSettings) -> None:
+    client = get_clickhouse_client(scratch_db)
+    try:
+        with pytest.raises(DatabaseError, match="id_is_set"):
+            client.insert("payments", [(150_000,)], column_names=["amount_kopecks"])
+        assert count_rows(client, "payments") == 0
     finally:
         client.close()
