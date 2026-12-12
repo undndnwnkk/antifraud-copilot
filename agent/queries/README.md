@@ -23,19 +23,8 @@ Parameter types: `client_id UUID`, `at DateTime64(3, 'UTC')`, `days`, `hours`, `
 
 ## Tests
 
-`generator/tests/test_agent_queries.py`: a static check of every file, then, as `agent_ro`, each query against every labelled episode of the scenario it targets. Only the test reads `fraud_labels`, as the owner. `EXPLAIN indexes = 1` is checked too: every read goes through the primary key starting with `client_id` and touches at most 4 granules. Needs `make up migrate gen`.
+`generator/tests/test_agent_queries.py`: a static check of every file, then, as `agent_ro`, each query against every labelled episode of the scenario it targets. Only the test reads `fraud_labels`, as the owner. `EXPLAIN indexes = 1` is checked too: every read goes through the primary key starting with `client_id` and touches at most 2 granules per part. Needs `make up migrate gen`.
 
 ## Benchmark
 
-1,011,939 payments (`make gen GEN_ARGS="--clients 16000"`), 20 clients per query, run as `agent_ro` with `days = 30`, `hours = 24`, `minutes = 30`; server time from `system.query_log`.
-
-| query | median ms | max ms | median rows read | granules read / total, per table read |
-|---|---|---|---|---|
-| `client_history` | 5.4 | 6.1 | 16,384 | 1/128 |
-| `client_baseline` | 7.2 | 8.4 | 8,192 | 1/46 |
-| `velocity` | 4.1 | 4.7 | 8,192 | 1/128 |
-| `new_entities` | 10.6 | 11.6 | 24,576 | 1/128, 1/128, 1/128 |
-| `geo_jumps` | 4.2 | 4.8 | 8,192 | 1/128 |
-| `in_then_out` | 7.5 | 8.8 | 16,384 | 1/128, 1/128 |
-
-`new_entities` and `in_then_out` read `payments` several times because ClickHouse inlines a `WITH` subquery at each use; each read is still one granule.
+Timings on 1M payments, right after `make gen` and on a merged table, with granules read: [docs/benchmarks.md](../../docs/benchmarks.md).
