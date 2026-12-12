@@ -1,4 +1,5 @@
 CREATE DATABASE IF NOT EXISTS antifraud;
+CREATE DATABASE IF NOT EXISTS antifraud_truth;
 
 CREATE TABLE IF NOT EXISTS antifraud.payments (
     id UUID DEFAULT generateUUIDv4(),
@@ -17,7 +18,7 @@ CREATE TABLE IF NOT EXISTS antifraud.payments (
 ENGINE = MergeTree
 ORDER BY (client_id, ts);
 
-CREATE TABLE IF NOT EXISTS antifraud.fraud_labels (
+CREATE TABLE IF NOT EXISTS antifraud_truth.fraud_labels (
     payment_id UUID,
     scenario LowCardinality(String),
     case_id UUID,

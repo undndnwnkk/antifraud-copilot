@@ -12,7 +12,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from generator.models import FraudLabel, FraudScenario, Payment
 
-# ClickHouse prefers rare large inserts: every INSERT creates a new part on disk.
 BATCH_SIZE = 10_000
 
 PAYMENTS_TABLE = "payments"
@@ -33,13 +32,13 @@ PAYMENT_COLUMNS = (
 )
 LABEL_COLUMNS = ("payment_id", "scenario", "case_id", "client_id")
 
-# Settings field -> environment variable. Defaults below match .env.example.
 ENV_VARS = {
     "host": "CLICKHOUSE_HOST",
     "port": "CLICKHOUSE_HTTP_PORT",
     "username": "CLICKHOUSE_USER",
     "password": "CLICKHOUSE_PASSWORD",
     "database": "CLICKHOUSE_DB",
+    "truth_database": "CLICKHOUSE_TRUTH_DB",
 }
 
 type PaymentRow = tuple[
@@ -56,6 +55,7 @@ class ClickHouseSettings(BaseModel):
     username: str = "default"
     password: str = "clickhouse"
     database: str = "antifraud"
+    truth_database: str = "antifraud_truth"
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "ClickHouseSettings":
@@ -125,38 +125,47 @@ def write_payments(client: Inserter, payments: Iterable[Payment]) -> int:
     return _write(client, PAYMENTS_TABLE, PAYMENT_COLUMNS, rows)
 
 
-def write_labels(client: Inserter, labels: Iterable[FraudLabel]) -> int:
+def labels_table(truth_database: str) -> str:
+    """Labels live apart from payments, so read access to the payments database hides them."""
+    return f"{truth_database}.{LABELS_TABLE}"
+
+
+def write_labels(client: Inserter, labels: Iterable[FraudLabel], truth_database: str) -> int:
     """Appends fraud labels in batches of BATCH_SIZE. Returns the number of rows written."""
     rows = (label_to_tuple(label) for label in labels)
-    return _write(client, LABELS_TABLE, LABEL_COLUMNS, rows)
+    return _write(client, labels_table(truth_database), LABEL_COLUMNS, rows)
 
 
-def truncate(client: Client) -> None:
-    for table in (PAYMENTS_TABLE, LABELS_TABLE):
+def truncate(client: Client, truth_database: str) -> None:
+    for table in (PAYMENTS_TABLE, labels_table(truth_database)):
         client.command(f"TRUNCATE TABLE {table}")
 
 
 def replace_dataset(
-    client: Client, payments: Iterable[Payment], labels: Iterable[FraudLabel]
+    client: Client,
+    payments: Iterable[Payment],
+    labels: Iterable[FraudLabel],
+    truth_database: str,
 ) -> Written:
     """Empties both tables, then writes, so a rerun does not duplicate rows.
 
     Payments go first: a run that dies halfway leaves labels empty, not pointing at
     payments that were never written. Rerun the generator to recover.
     """
-    truncate(client)
-    return Written(write_payments(client, payments), write_labels(client, labels))
+    truncate(client, truth_database)
+    return Written(write_payments(client, payments), write_labels(client, labels, truth_database))
 
 
 def count_rows(client: Client, table: str) -> int:
     return int(client.query(f"SELECT count() FROM {table}").result_rows[0][0])
 
 
-def fraud_by_scenario(client: Client) -> list[ScenarioStats]:
+def fraud_by_scenario(client: Client, truth_database: str) -> list[ScenarioStats]:
     """Labels joined to their payments: a label without its payment is not counted."""
     result = client.query(
         f"SELECT l.scenario, uniqExact(l.case_id), count() "
-        f"FROM {LABELS_TABLE} AS l INNER JOIN {PAYMENTS_TABLE} AS p ON p.id = l.payment_id "
+        f"FROM {labels_table(truth_database)} AS l "
+        f"INNER JOIN {PAYMENTS_TABLE} AS p ON p.id = l.payment_id "
         f"GROUP BY l.scenario ORDER BY l.scenario"
     )
     return [

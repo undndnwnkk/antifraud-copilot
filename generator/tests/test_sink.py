@@ -21,6 +21,7 @@ from generator.sink import (
     fraud_by_scenario,
     get_clickhouse_client,
     label_to_tuple,
+    labels_table,
     payment_to_tuple,
     replace_dataset,
     write_labels,
@@ -31,6 +32,7 @@ from generator.world import build_world, stage_rng
 REPO_ROOT = Path(__file__).resolve().parents[2]
 INIT_SQL = REPO_ROOT / "deploy" / "clickhouse" / "init" / "001_raw.sql"
 TEST_DB = "antifraud_test"
+TEST_TRUTH_DB = "antifraud_test_truth"
 
 
 class FakeClient:
@@ -112,9 +114,9 @@ def test_write_labels_inserts_in_batches(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(sink, "BATCH_SIZE", 3)
     client = FakeClient()
 
-    assert write_labels(client, [make_label() for _ in range(3)]) == 3
+    assert write_labels(client, [make_label() for _ in range(3)], "truth") == 3
 
-    assert [(table, len(data)) for table, data, _ in client.calls] == [("fraud_labels", 3)]
+    assert [(table, len(data)) for table, data, _ in client.calls] == [("truth.fraud_labels", 3)]
 
 
 def test_write_nothing_makes_no_insert() -> None:
@@ -146,7 +148,9 @@ def test_settings_reject_bad_port(port: str) -> None:
 def scratch_db() -> Iterator[ClickHouseSettings]:
     """A throwaway copy of the antifraud schema, so the test never touches real data."""
     load_dotenv(REPO_ROOT / ".env")
-    settings = ClickHouseSettings.from_env(os.environ).model_copy(update={"database": TEST_DB})
+    settings = ClickHouseSettings.from_env(os.environ).model_copy(
+        update={"database": TEST_DB, "truth_database": TEST_TRUTH_DB}
+    )
     admin = get_clickhouse_client(settings.model_copy(update={"database": "default"}))
     schema = INIT_SQL.read_text().replace("antifraud", TEST_DB)
     for statement in filter(str.strip, schema.split(";")):
@@ -154,7 +158,8 @@ def scratch_db() -> Iterator[ClickHouseSettings]:
     try:
         yield settings
     finally:
-        admin.command(f"DROP DATABASE IF EXISTS {TEST_DB}")
+        for database in (TEST_DB, TEST_TRUTH_DB):
+            admin.command(f"DROP DATABASE IF EXISTS {database}")
         admin.close()
 
 
@@ -168,12 +173,16 @@ def test_replace_dataset_round_trip_without_duplicates(
     client = get_clickhouse_client(scratch_db)
     try:
         for _ in range(2):
-            written = replace_dataset(client, payments, labels)
+            written = replace_dataset(client, payments, labels, TEST_TRUTH_DB)
             assert written == (len(payments), len(labels))
             assert count_rows(client, "payments") == len(payments)
-            assert count_rows(client, "fraud_labels") == len(labels)
+            assert count_rows(client, labels_table(TEST_TRUTH_DB)) == len(labels)
 
-        assert sum(s.payments for s in fraud_by_scenario(client)) == len(labels)
+        assert sum(s.payments for s in fraud_by_scenario(client, TEST_TRUTH_DB)) == len(labels)
+        tables = client.query(
+            "SELECT name FROM system.tables WHERE database = %(db)s", parameters={"db": TEST_DB}
+        ).result_rows
+        assert tables == [("payments",)]
 
         sample = next(p for p in payments if p.device_id is None)
         stored = client.query(
@@ -181,7 +190,7 @@ def test_replace_dataset_round_trip_without_duplicates(
             parameters={"id": sample.id},
         ).result_rows
         expected = list(payment_to_tuple(sample))
-        expected[1] = sample.ts.replace(tzinfo=None)  # the client reads UTC back as naive
+        expected[1] = sample.ts.replace(tzinfo=None)
         assert [list(row) for row in stored] == [expected]
     finally:
         client.close()

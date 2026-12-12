@@ -54,6 +54,7 @@ make py-fmt                # Python: ruff --fix + ruff format
 - Commit `.env`. New settings go to `.env.example` with a safe default, and are read from env in code.
 - Touch another owner's DB schema: `cases` belongs to case-api, `keycloak` to Keycloak. Only change tables of the service you work on, via its migrations.
 - Give the agent write access to ClickHouse: its tools are read-only SQL.
+- Give the agent access to the `antifraud_truth` database: fraud labels live there for evals only; grant it `antifraud` alone.
 - Let code approve or reject a case. Only a human analyst decides; the agent and scoring only suggest.
 
 ## Gotchas

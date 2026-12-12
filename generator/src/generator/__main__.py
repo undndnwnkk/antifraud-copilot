@@ -10,12 +10,12 @@ from generator.clock import START
 from generator.models import World
 from generator.scenarios import inject_fraud
 from generator.sink import (
-    LABELS_TABLE,
     PAYMENTS_TABLE,
     ClickHouseSettings,
     count_rows,
     fraud_by_scenario,
     get_clickhouse_client,
+    labels_table,
     replace_dataset,
 )
 from generator.world import build_world, stage_rng
@@ -51,12 +51,13 @@ def sink_to_clickhouse(world: World) -> None:
     settings = ClickHouseSettings.from_env(os.environ)
     client = get_clickhouse_client(settings)
     try:
-        written = replace_dataset(client, payments, labels)
+        written = replace_dataset(client, payments, labels, settings.truth_database)
         print(f"wrote {written.payments} payments, {written.labels} fraud labels")
-        for table in (PAYMENTS_TABLE, LABELS_TABLE):
-            print(f"SELECT count() FROM {settings.database}.{table}: {count_rows(client, table)}")
+        truth = settings.truth_database
+        for table in (f"{settings.database}.{PAYMENTS_TABLE}", labels_table(truth)):
+            print(f"SELECT count() FROM {table}: {count_rows(client, table)}")
         print("fraud by scenario (labels JOIN payments):")
-        for scenario, episodes, fraud_payments in fraud_by_scenario(client):
+        for scenario, episodes, fraud_payments in fraud_by_scenario(client, truth):
             print(f"  {scenario:<13} {episodes:>3} episodes {fraud_payments:>4} payments")
     finally:
         client.close()
