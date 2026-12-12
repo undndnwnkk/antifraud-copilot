@@ -91,10 +91,10 @@ def run(config: RunConfig, sink: Sink) -> Report:
         )
     with _stage(stages, "alerts"):
         alerts = detect(payments, {c.id: c.timezone for c in world.clients})
-        if config.alerts_path is not None:
-            write_alerts(alerts, config.alerts_path)
     with _stage(stages, "sink"):
         stored = sink.write(payments, labels)
+        if config.alerts_path is not None:
+            write_alerts(alerts, config.alerts_path)
 
     episodes = episodes_by_scenario(labels)
     return Report(

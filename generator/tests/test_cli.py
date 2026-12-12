@@ -2,9 +2,11 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from clickhouse_connect.driver.exceptions import DatabaseError
 
 from generator.cli import (
     EXIT_CLICKHOUSE,
@@ -16,7 +18,7 @@ from generator.cli import (
     render,
     run,
 )
-from generator.models import FraudScenario
+from generator.models import FraudLabel, FraudScenario, Payment
 from generator.sink import (
     PAYMENTS_TABLE,
     ClickHouseSettings,
@@ -119,6 +121,19 @@ def test_alerts_written_where_asked(tmp_path: Path) -> None:
     path = tmp_path / "alerts.jsonl"
     report, _ = dry_run(SMALL.model_copy(update={"alerts_path": path}))
     assert len(path.read_text().splitlines()) == report.alerts
+
+
+class FailingSink:
+    def write(self, payments: Sequence[Payment], labels: Sequence[FraudLabel]) -> Stored | None:
+        raise DatabaseError("sink is down")
+
+
+def test_alerts_stay_untouched_when_sink_fails(tmp_path: Path) -> None:
+    path = tmp_path / "alerts.jsonl"
+    path.write_text("previous run\n")
+    with pytest.raises(DatabaseError):
+        run(SMALL.model_copy(update={"alerts_path": path}), FailingSink())
+    assert path.read_text() == "previous run\n"
 
 
 @pytest.mark.parametrize(
