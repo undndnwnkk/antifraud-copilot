@@ -11,7 +11,15 @@ from generator.behavior import ClientProfile, generate_payments, make_profile
 from generator.catalog import HOME_COUNTRY
 from generator.clock import START, window_end
 from generator.fraud_report import episodes_by_scenario, summary
-from generator.models import Card, FraudLabel, FraudScenario, Operation, Payment, World
+from generator.models import (
+    Card,
+    FraudLabel,
+    FraudScenario,
+    Operation,
+    Payment,
+    PaymentStatus,
+    World,
+)
 from generator.scenarios import card_testing, index_world, inject_fraud
 from generator.world import build_world, stage_rng
 
@@ -203,3 +211,19 @@ def test_card_testing_fits_small_card_limit(month: Month) -> None:
     profile = make_profile(rnd, client, month.world)
     *probes, final = card_testing(rnd, client, profile, index, START, 3)
     assert max(p.amount_kopecks for p in probes) < final.amount_kopecks < small.limit_kopecks
+
+
+def test_card_testing_is_mostly_declined_but_the_final_purchase_goes_through(
+    injected: Injected,
+) -> None:
+    episodes = _episodes(injected, FraudScenario.CARD_TESTING)
+    probes = [p for episode in episodes for p in episode[:-1]]
+    declined = sum(p.status is PaymentStatus.DECLINED for p in probes)
+    assert declined > len(probes) / 2
+    assert all(episode[-1].status is PaymentStatus.APPROVED for episode in episodes)
+
+
+def test_ato_and_money_mule_payments_are_approved(injected: Injected) -> None:
+    for scenario in (FraudScenario.ATO, FraudScenario.MONEY_MULE):
+        for episode in _episodes(injected, scenario):
+            assert all(p.status is PaymentStatus.APPROVED for p in episode)

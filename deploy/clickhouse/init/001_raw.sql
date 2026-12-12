@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS antifraud.payments (
     merchant_id UUID,
     device_id Nullable(UUID),
     operation Enum8('purchase' = 1, 'transfer_in' = 2, 'transfer_out' = 3, 'cash_withdrawal' = 4),
+    status Enum8('approved' = 1, 'declined' = 2),
     counterparty_id Nullable(UUID),
     amount_kopecks Int64,
     currency LowCardinality(String),

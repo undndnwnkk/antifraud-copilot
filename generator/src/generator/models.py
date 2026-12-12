@@ -63,6 +63,11 @@ class Operation(StrEnum):
     CASH_WITHDRAWAL = "cash_withdrawal"
 
 
+class PaymentStatus(StrEnum):
+    APPROVED = "approved"
+    DECLINED = "declined"
+
+
 class Payment(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -73,6 +78,7 @@ class Payment(BaseModel):
     merchant_id: UUID
     device_id: UUID | None
     operation: Operation
+    status: PaymentStatus
     counterparty_id: UUID | None
     amount_kopecks: StrictInt = Field(gt=0)
     currency: str

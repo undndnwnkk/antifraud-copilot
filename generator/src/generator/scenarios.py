@@ -8,6 +8,7 @@ from generator.behavior import (
     CURRENCY,
     P2P_MCC,
     ClientProfile,
+    decide_status,
     group_by,
     outgoing_operation,
     transfer_in,
@@ -16,6 +17,8 @@ from generator.catalog import HOME_COUNTRY, MCC
 from generator.clock import local_to_utc
 from generator.models import Card, Client, FraudLabel, FraudScenario, Merchant, Payment, World
 from generator.world import new_uuid
+
+CARD_TESTING_DECLINE_RATE = 0.7
 
 
 class WorldIndex(NamedTuple):
@@ -43,15 +46,18 @@ def make_fraud_payment(
     amount_kopecks: int,
     ts: datetime,
     counterparty_id: UUID | None = None,
+    decline_rate: float = 0.0,
 ) -> Payment:
+    payment_id = new_uuid(rnd)
     return Payment(
-        id=new_uuid(rnd),
+        id=payment_id,
         ts=ts,
         client_id=client.id,
         card_id=card.id,
         merchant_id=merchant.id,
         device_id=device_id,
         operation=outgoing_operation(merchant.mcc),
+        status=decide_status(payment_id, decline_rate),
         counterparty_id=counterparty_id,
         amount_kopecks=amount_kopecks,
         currency=CURRENCY,
@@ -83,7 +89,16 @@ def card_testing(
     for _ in range(n):
         merchant = rnd.choice(merchants_for_start)
         amount = rnd.randint(1000, 10_000)
-        payment = make_fraud_payment(rnd, client, card, merchant, device_id, amount, cur_time)
+        payment = make_fraud_payment(
+            rnd,
+            client,
+            card,
+            merchant,
+            device_id,
+            amount,
+            cur_time,
+            decline_rate=CARD_TESTING_DECLINE_RATE,
+        )
         payments.append(payment)
         cur_time = cur_time + timedelta(seconds=rnd.randint(30, 90))
 

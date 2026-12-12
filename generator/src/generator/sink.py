@@ -24,6 +24,7 @@ PAYMENT_COLUMNS = (
     "merchant_id",
     "device_id",
     "operation",
+    "status",
     "counterparty_id",
     "amount_kopecks",
     "currency",
@@ -33,7 +34,7 @@ PAYMENT_COLUMNS = (
 LABEL_COLUMNS = ("payment_id", "scenario", "case_id", "client_id")
 
 type PaymentRow = tuple[
-    UUID, datetime, UUID, UUID, UUID, UUID | None, str, UUID | None, int, str, str, str
+    UUID, datetime, UUID, UUID, UUID, UUID | None, str, str, UUID | None, int, str, str, str
 ]
 type LabelRow = tuple[UUID, str, UUID, UUID]
 
@@ -102,6 +103,7 @@ def payment_to_tuple(payment: Payment) -> PaymentRow:
         payment.merchant_id,
         payment.device_id,
         payment.operation,
+        payment.status,
         payment.counterparty_id,
         payment.amount_kopecks,
         payment.currency,

@@ -5,16 +5,23 @@ from collections import Counter
 from datetime import timedelta
 from itertools import pairwise
 from typing import NamedTuple
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
-from generator.behavior import ClientProfile, generate_payments, outgoing_operation
+from generator.behavior import (
+    HONEST_DECLINE_RATE,
+    ClientProfile,
+    decide_status,
+    generate_payments,
+    outgoing_operation,
+)
 from generator.catalog import HOME_COUNTRY
 from generator.clock import START, window_end
-from generator.models import Operation, Payment, World
+from generator.models import Operation, Payment, PaymentStatus, World
+from generator.scenarios import inject_fraud
 from generator.stats import abroad_share, amount_histogram, hour_histogram, local_hour
-from generator.world import build_world
+from generator.world import build_world, stage_rng
 
 DAYS = 7
 MONTH_DAYS = 30
@@ -90,6 +97,7 @@ def test_payment_has_no_fraud_label() -> None:
         "merchant_id",
         "device_id",
         "operation",
+        "status",
         "counterparty_id",
         "amount_kopecks",
         "currency",
@@ -207,3 +215,30 @@ def test_some_honest_incoming_from_strangers(month: Month) -> None:
 def test_histograms_count_every_payment(world: World, payments: list[Payment]) -> None:
     assert sum(hour_histogram(payments, world).values()) == len(payments)
     assert sum(amount_histogram(payments).values()) == len(payments)
+
+
+def test_some_honest_spending_is_declined(month: Month) -> None:
+    spending = [p for p in month.payments if p.operation is not Operation.TRANSFER_IN]
+    declined = sum(p.status is PaymentStatus.DECLINED for p in spending)
+    assert 0.5 * HONEST_DECLINE_RATE < declined / len(spending) < 2 * HONEST_DECLINE_RATE
+
+
+def test_incoming_transfers_are_approved(month: Month) -> None:
+    incoming = [p for p in month.payments if p.operation is Operation.TRANSFER_IN]
+    assert all(p.status is PaymentStatus.APPROVED for p in incoming)
+
+
+def test_status_depends_on_payment_id_only() -> None:
+    ids = [uuid4() for _ in range(100)]
+    assert [decide_status(i, 0.5) for i in ids] == [decide_status(i, 0.5) for i in ids]
+    assert {decide_status(i, 0.0) for i in ids} == {PaymentStatus.APPROVED}
+    assert {decide_status(i, 1.0) for i in ids} == {PaymentStatus.DECLINED}
+
+
+def test_decline_is_not_a_fraud_marker(month: Month) -> None:
+    payments, labels = inject_fraud(
+        stage_rng(42, "fraud"), month.world, month.payments, month.profiles, 0.01, START, MONTH_DAYS
+    )
+    fraud_ids = {label.payment_id for label in labels}
+    declined = [p for p in payments if p.status is PaymentStatus.DECLINED]
+    assert sum(p.id in fraud_ids for p in declined) < 0.1 * len(declined)

@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict
 
 from generator.catalog import COUNTRY_TIMEZONES, COUNTRY_WEIGHTS, HOME_COUNTRY, MCC
 from generator.clock import local_to_utc, window_end
-from generator.models import Card, Client, Merchant, Operation, Payment, World
+from generator.models import Card, Client, Merchant, Operation, Payment, PaymentStatus, World
 from generator.world import new_uuid
 
 TX_PER_DAY_BUCKETS: dict[tuple[float, float], int] = {
@@ -28,6 +28,7 @@ SALARY_HOURS = (9, 18)
 TRANSFERS_IN_PER_DAY = (0.03, 0.3)
 TRANSFER_IN_RUBLES = 1_500
 ONE_OFF_SENDER_SHARE = 0.23
+HONEST_DECLINE_RATE = 0.02
 
 _MCC_CODES: list[str] = list(MCC)
 _MCC_WEIGHTS: list[int] = [info.weight for info in MCC.values()]
@@ -96,6 +97,12 @@ def outgoing_operation(mcc: str) -> Operation:
     return Operation.PURCHASE
 
 
+def decide_status(payment_id: UUID, decline_rate: float) -> PaymentStatus:
+    """Derived from the payment id, so it draws nothing from the generator's random stream."""
+    declined = random.Random(payment_id.int).random() < decline_rate
+    return PaymentStatus.DECLINED if declined else PaymentStatus.APPROVED
+
+
 def transfer_in(
     rnd: random.Random,
     client: Client,
@@ -113,6 +120,7 @@ def transfer_in(
         merchant_id=channel.id,
         device_id=None,
         operation=Operation.TRANSFER_IN,
+        status=PaymentStatus.APPROVED,
         counterparty_id=sender_id,
         amount_kopecks=amount_kopecks,
         currency=CURRENCY,
@@ -202,14 +210,16 @@ def _make_payment(
     card = rnd.choice([c for c in client_cards if c.limit_kopecks > amount])
     operation = outgoing_operation(merchant.mcc)
     recipient = rnd.choice(profile.friends) if operation is Operation.TRANSFER_OUT else None
+    payment_id = new_uuid(rnd)
     return Payment(
-        id=new_uuid(rnd),
+        id=payment_id,
         ts=ts,
         client_id=client.id,
         card_id=card.id,
         merchant_id=merchant.id,
         device_id=client.device_id,
         operation=operation,
+        status=decide_status(payment_id, HONEST_DECLINE_RATE),
         counterparty_id=recipient,
         amount_kopecks=amount,
         currency=CURRENCY,

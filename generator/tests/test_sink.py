@@ -2,6 +2,7 @@ import os
 import re
 from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -13,7 +14,7 @@ from pydantic import ValidationError
 from generator import sink
 from generator.behavior import generate_payments
 from generator.clock import START
-from generator.models import FraudLabel, FraudScenario, Operation, Payment
+from generator.models import FraudLabel, FraudScenario, Operation, Payment, PaymentStatus
 from generator.scenarios import inject_fraud
 from generator.sink import (
     LABEL_COLUMNS,
@@ -57,6 +58,7 @@ def make_payment(device_id: UUID | None = None, counterparty_id: UUID | None = N
         merchant_id=uuid4(),
         device_id=device_id,
         operation=Operation.TRANSFER_OUT,
+        status=PaymentStatus.DECLINED,
         counterparty_id=counterparty_id,
         amount_kopecks=150_000,
         currency="RUB",
@@ -82,9 +84,10 @@ def schema_column(name: str) -> str:
     return match.group(1)
 
 
-def test_schema_operation_enum_matches_model() -> None:
-    values = re.findall(r"'(\w+)' = \d+", schema_column("operation"))
-    assert sorted(values) == sorted(Operation)
+@pytest.mark.parametrize(("column", "enum"), [("operation", Operation), ("status", PaymentStatus)])
+def test_schema_enum_matches_model(column: str, enum: type[StrEnum]) -> None:
+    values = re.findall(r"'(\w+)' = \d+", schema_column(column))
+    assert sorted(values) == sorted(enum)
 
 
 def test_schema_payment_id_has_no_default() -> None:
@@ -104,7 +107,7 @@ def test_payment_to_tuple_keeps_python_types() -> None:
     assert isinstance(row[0], UUID)
     assert row[1].tzinfo is UTC
     assert row[5] is None
-    assert type(row[8]) is int
+    assert type(row[9]) is int
 
 
 def test_label_to_tuple_puts_each_field_under_its_column() -> None:

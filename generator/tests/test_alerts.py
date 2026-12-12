@@ -15,7 +15,7 @@ from generator.alerts import (
 )
 from generator.behavior import generate_payments
 from generator.clock import START
-from generator.models import FraudLabel, FraudScenario, Operation, Payment
+from generator.models import FraudLabel, FraudScenario, Operation, Payment, PaymentStatus
 from generator.scenarios import inject_fraud
 from generator.world import build_world, stage_rng
 
@@ -40,6 +40,7 @@ def pay(
         merchant_id=uuid4(),
         device_id=device_id,
         operation=operation,
+        status=PaymentStatus.APPROVED,
         counterparty_id=None,
         amount_kopecks=amount_kopecks,
         currency="RUB",
