@@ -11,6 +11,7 @@ Brief for AI assistants working in this repo. What the project is, architecture,
 - `generator/` — Python generator of synthetic payments.
 - `api/` — API contracts.
 - `deploy/compose/` — local infra (docker compose) and Postgres init scripts.
+- `deploy/clickhouse/users.d/` — ClickHouse users from config: `agent.xml` defines the agent's read-only `agent_ro`.
 - `migrations/clickhouse/` — goose SQL migrations for ClickHouse (`make migrate-*`).
 - `scripts/` — dev scripts (`smoke.sh`).
 - `docs/` — design notes.
@@ -29,7 +30,7 @@ make smoke                 # end-to-end check of infra + gateway, needs make up
 make clean                 # stops infra and DELETES its volumes
 make py-lint py-test       # Python: ruff check + format check + mypy, pytest
 make py-fmt                # Python: ruff --fix + ruff format
-make py-test-integration   # Python tests marked integration, needs make up
+make py-test-integration   # Python tests marked integration, needs make up, make migrate and make gen
 make gen                   # generate payments into ClickHouse, needs make up; GEN_ARGS="--seed 7 --dry-run"
 make migrate               # apply pending ClickHouse migrations, needs make up; make migrate-status / migrate-down
 make migrate-create NAME=add_merchants   # new goose SQL migration in migrations/clickhouse/
@@ -70,6 +71,7 @@ make migrate-create NAME=add_merchants   # new goose SQL migration in migrations
 - The Postgres init scripts (`deploy/compose/postgres/init/`) run only on an empty volume. After changing DB credentials or init SQL: `make clean && make up && make migrate`.
 - ClickHouse schema lives only in `migrations/clickhouse/`. Never edit an applied migration: add the next number. ClickHouse has no transactional DDL, so write `CREATE ... IF NOT EXISTS` / `DROP ... IF EXISTS` to make a half-applied migration safe to rerun. Database names come from env via `-- +goose ENVSUB ON` (`${CLICKHOUSE_DB}`, `${CLICKHOUSE_TRUTH_DB}`), so tests apply the same files to scratch databases. goose connects to the `default` database and keeps its version table in `default.goose_db_version`, outside `antifraud`, so the agent's read-only user never sees it; the migrations create both app databases.
 - A materialized view sees only rows inserted after it exists: there is no backfill. After a migration adds one (like `client_daily_mv`), run `make gen` to rewrite payments and fill it.
+- The agent connects to ClickHouse as `agent_ro` (`CH_AGENT_USER`, `CH_AGENT_PASSWORD`): profile `agent_profile` with `readonly = 1`, 5 s, 10 000 result rows, ~500 MB, and `SELECT` on `antifraud.*` only. It lives in `deploy/clickhouse/users.d/agent.xml`, not in a migration: users are server-wide while migrations run per database, scratch ones included. The password comes from the container env via `from_env`; after changing it or the XML run `make down && make up`, no `make clean` needed. Compose mounts that one file, not the whole `users.d/`: the image writes `default-user.xml` there at startup.
 
 ## How to verify changes
 

@@ -1,0 +1,24 @@
+<clickhouse>
+    <profiles>
+        <agent_profile>
+            <readonly>1</readonly>
+            <max_execution_time>5</max_execution_time>
+            <max_result_rows>10000</max_result_rows>
+            <max_memory_usage>500000000</max_memory_usage>
+        </agent_profile>
+    </profiles>
+
+    <users>
+        <agent_ro>
+            <password from_env="CH_AGENT_PASSWORD"/>
+            <profile>agent_profile</profile>
+            <quota>default</quota>
+            <networks>
+                <ip>::/0</ip>
+            </networks>
+            <grants>
+                <query>GRANT SELECT ON antifraud.*</query>
+            </grants>
+        </agent_ro>
+    </users>
+</clickhouse>

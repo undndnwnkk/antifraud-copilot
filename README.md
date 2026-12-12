@@ -46,7 +46,7 @@ Changed DB credentials in `.env` after the first `make up`? Run `make clean && m
 | Service           | Host port       | Notes                                         |
 |-------------------|-----------------|-----------------------------------------------|
 | Kafka             | 9092            | from containers: `kafka:29092`                |
-| ClickHouse        | 8123 / 9000     | HTTP / native, user `default`                 |
+| ClickHouse        | 8123 / 9000     | HTTP / native, users `default`, `agent_ro`    |
 | Redis             | 6379            | password auth                                 |
 | Postgres          | 5433            | DBs `cases`, `keycloak`                       |
 | Keycloak          | 8180            | admin console: http://localhost:8180          |
