@@ -36,6 +36,8 @@ build/
 .coverage.*
 htmlcov/
 .ipynb_checkpoints/
+# generator output, e.g. data/alerts.jsonl
+data/
 
 # ---------- IDE / OS ----------
 .idea/

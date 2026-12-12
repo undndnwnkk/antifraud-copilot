@@ -61,7 +61,7 @@ make py-fmt                # Python: ruff --fix + ruff format
 - Do not set `PORT` in `.env`: every Go service reads it, they would all bind the same port. Defaults: gateway 8080, ingest 8081, scoring 8082, case-api 8083.
 - Postgres listens on host port **5433**, not 5432.
 - Kafka: from the host use `localhost:9092`; from containers `kafka:29092`.
-- The Postgres init script runs only on an empty volume. After changing DB credentials in `.env`: `make clean && make up`.
+- The Postgres and ClickHouse init scripts (`deploy/compose/postgres/init/`, `deploy/clickhouse/init/`) run only on an empty volume. After changing DB credentials or init SQL: `make clean && make up`.
 
 ## How to verify changes
 

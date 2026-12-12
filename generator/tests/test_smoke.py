@@ -15,7 +15,7 @@ def test_version_is_set() -> None:
 
 
 def test_main_prints_summary(capsys: pytest.CaptureFixture[str]) -> None:
-    main()
+    main([])
     assert SUMMARY.match(capsys.readouterr().out.strip())
 
 
@@ -24,3 +24,8 @@ def test_python_m_generator_prints_summary() -> None:
         [sys.executable, "-m", "generator"], capture_output=True, text=True, check=True
     )
     assert SUMMARY.match(result.stdout.strip())
+
+
+def test_main_rejects_unknown_sink() -> None:
+    with pytest.raises(SystemExit):
+        main(["--sink", "kafka"])

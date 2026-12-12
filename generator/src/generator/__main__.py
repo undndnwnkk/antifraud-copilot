@@ -1,8 +1,29 @@
+import argparse
+import os
+from collections.abc import Sequence
+
+from dotenv import load_dotenv
+
+from generator.alerts import ALERTS_PATH, detect, episode_recall, write_alerts
+from generator.behavior import generate_payments
+from generator.clock import START
 from generator.models import World
-from generator.world import build_world
+from generator.scenarios import inject_fraud
+from generator.sink import (
+    LABELS_TABLE,
+    PAYMENTS_TABLE,
+    ClickHouseSettings,
+    count_rows,
+    fraud_by_scenario,
+    get_clickhouse_client,
+    replace_dataset,
+)
+from generator.world import build_world, stage_rng
 
 SEED = 42
 N_CLIENTS = 1000
+DAYS = 30
+VICTIM_RATE = 0.01
 
 
 def summary(world: World) -> str:
@@ -10,8 +31,54 @@ def summary(world: World) -> str:
     return f"{clients} clients, {cards} cards, {merchants} merchants"
 
 
-def main() -> None:
-    print(summary(build_world(SEED, N_CLIENTS)))
+def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="generator", description="Synthetic payments generator")
+    parser.add_argument(
+        "--sink",
+        choices=["ch"],
+        help=f"write payments and fraud labels to ClickHouse, alerts to {ALERTS_PATH}",
+    )
+    return parser.parse_args(argv)
+
+
+def sink_to_clickhouse(world: World) -> None:
+    honest, profiles = generate_payments(stage_rng(SEED, "payments"), world, START, DAYS)
+    payments, labels = inject_fraud(
+        stage_rng(SEED, "fraud"), world, honest, profiles, VICTIM_RATE, START, DAYS
+    )
+
+    load_dotenv()
+    settings = ClickHouseSettings.from_env(os.environ)
+    client = get_clickhouse_client(settings)
+    try:
+        written = replace_dataset(client, payments, labels)
+        print(f"wrote {written.payments} payments, {written.labels} fraud labels")
+        for table in (PAYMENTS_TABLE, LABELS_TABLE):
+            print(f"SELECT count() FROM {settings.database}.{table}: {count_rows(client, table)}")
+        print("fraud by scenario (labels JOIN payments):")
+        for scenario, episodes, fraud_payments in fraud_by_scenario(client):
+            print(f"  {scenario:<13} {episodes:>3} episodes {fraud_payments:>4} payments")
+    finally:
+        client.close()
+
+    alerts = detect(payments, {c.id: c.timezone for c in world.clients})
+    write_alerts(alerts, ALERTS_PATH)
+    fraud_ids = {label.payment_id for label in labels}
+    on_fraud = sum(alert.payment_id in fraud_ids for alert in alerts)
+    print(f"alerts: {len(alerts)} -> {ALERTS_PATH} ({on_fraud} on fraud payments)")
+    recall = episode_recall(alerts, labels)
+    caught = sum(r.caught for r in recall.values())
+    total = sum(r.total for r in recall.values())
+    per_scenario = ", ".join(f"{s} {r.caught}/{r.total}" for s, r in recall.items())
+    print(f"recall: {caught}/{total} episodes = {caught / max(1, total):.0%} ({per_scenario})")
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    args = parse_args(argv)
+    world = build_world(SEED, N_CLIENTS)
+    print(summary(world))
+    if args.sink == "ch":
+        sink_to_clickhouse(world)
 
 
 if __name__ == "__main__":

@@ -31,7 +31,7 @@ define require_service
 endef
 
 .PHONY: help build test lint lint-fix fmt tidy up down ps logs smoke clean clean-bin \
-	py-lint py-test py-fmt
+	py-lint py-test py-test-integration py-fmt
 
 help: ## Show this help
 	@echo "Usage: make <target>"
@@ -87,6 +87,9 @@ py-lint: ## Lint Python: ruff check, ruff format --check, mypy
 
 py-test: ## Run Python tests
 	$(UV) pytest
+
+py-test-integration: ## Run Python integration tests, needs make up
+	$(UV) pytest -m integration
 
 py-fmt: ## Format Python and apply ruff auto-fixes
 	$(UV) ruff check --fix

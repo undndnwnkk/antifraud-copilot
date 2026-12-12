@@ -37,7 +37,7 @@ cp .env.example .env && make up && make smoke
 
 `make up` waits until every container is healthy; `make smoke` checks each one end to end and prints ✓/✗. Other targets: `make help`.
 
-Changed DB credentials in `.env` after the first `make up`? Run `make clean` (deletes volumes): the Postgres init script runs only on an empty volume.
+Changed DB credentials in `.env` after the first `make up`? Run `make clean` (deletes volumes): the Postgres and ClickHouse init scripts run only on an empty volume.
 
 ## Ports
 

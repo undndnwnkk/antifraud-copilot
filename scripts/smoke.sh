@@ -24,6 +24,7 @@ KAFKA_PORT="${KAFKA_PORT:-9092}"
 KEYCLOAK_PORT="${KEYCLOAK_PORT:-8180}"
 POSTGRES_USER="${POSTGRES_USER:-antifraud}"
 POSTGRES_DB="${POSTGRES_DB:-cases}"
+CLICKHOUSE_USER="${CLICKHOUSE_USER:-default}"
 : "${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD in $ENV_FILE}"
 : "${REDIS_PASSWORD:?set REDIS_PASSWORD in $ENV_FILE}"
 : "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in $ENV_FILE}"
@@ -126,7 +127,7 @@ check_kafka() {
 check_clickhouse() {
   local got
   got="$(timeout "$TIMEOUT" "${COMPOSE[@]}" exec -T clickhouse \
-    clickhouse-client --user default --password "$CLICKHOUSE_PASSWORD" --query 'SELECT 1')" || return 1
+    clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --query 'SELECT 1')" || return 1
   [[ "$got" == "1" ]] || { echo "got '$got', expected '1'"; return 1; }
 }
 

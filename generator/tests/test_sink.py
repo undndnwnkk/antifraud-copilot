@@ -1,0 +1,187 @@
+import os
+from collections.abc import Iterator, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+from dotenv import load_dotenv
+from pydantic import ValidationError
+
+from generator import sink
+from generator.behavior import generate_payments
+from generator.clock import START
+from generator.models import FraudLabel, FraudScenario, Operation, Payment
+from generator.scenarios import inject_fraud
+from generator.sink import (
+    LABEL_COLUMNS,
+    PAYMENT_COLUMNS,
+    ClickHouseSettings,
+    count_rows,
+    fraud_by_scenario,
+    get_clickhouse_client,
+    label_to_tuple,
+    payment_to_tuple,
+    replace_dataset,
+    write_labels,
+    write_payments,
+)
+from generator.world import build_world, stage_rng
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+INIT_SQL = REPO_ROOT / "deploy" / "clickhouse" / "init" / "001_raw.sql"
+TEST_DB = "antifraud_test"
+
+
+class FakeClient:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, list[Sequence[object]], list[str]]] = []
+
+    def insert(
+        self, table: str, data: Sequence[Sequence[object]], column_names: Sequence[str]
+    ) -> object:
+        self.calls.append((table, list(data), list(column_names)))
+        return None
+
+
+def make_payment(device_id: UUID | None = None, counterparty_id: UUID | None = None) -> Payment:
+    return Payment(
+        id=uuid4(),
+        ts=datetime(2026, 11, 3, 1, 2, 3, tzinfo=UTC),
+        client_id=uuid4(),
+        card_id=uuid4(),
+        merchant_id=uuid4(),
+        device_id=device_id,
+        operation=Operation.TRANSFER_OUT,
+        counterparty_id=counterparty_id,
+        amount_kopecks=150_000,
+        currency="RUB",
+        country="RU",
+        mcc="4829",
+    )
+
+
+def make_label() -> FraudLabel:
+    return FraudLabel(
+        payment_id=uuid4(), scenario=FraudScenario.ATO, case_id=uuid4(), client_id=uuid4()
+    )
+
+
+def test_columns_follow_model_fields() -> None:
+    assert list(PAYMENT_COLUMNS) == list(Payment.model_fields)
+    assert set(LABEL_COLUMNS) == set(FraudLabel.model_fields)
+
+
+@pytest.mark.parametrize("device_id", [None, uuid4()])
+def test_payment_to_tuple_puts_each_field_under_its_column(device_id: UUID | None) -> None:
+    payment = make_payment(device_id=device_id, counterparty_id=uuid4())
+    assert dict(zip(PAYMENT_COLUMNS, payment_to_tuple(payment), strict=True)) == (
+        payment.model_dump()
+    )
+
+
+def test_payment_to_tuple_keeps_python_types() -> None:
+    row = payment_to_tuple(make_payment())
+    assert isinstance(row[0], UUID)
+    assert row[1].tzinfo is UTC
+    assert row[5] is None
+    assert type(row[8]) is int
+
+
+def test_label_to_tuple_puts_each_field_under_its_column() -> None:
+    label = make_label()
+    assert dict(zip(LABEL_COLUMNS, label_to_tuple(label), strict=True)) == label.model_dump()
+
+
+def test_write_payments_inserts_in_batches(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sink, "BATCH_SIZE", 2)
+    payments = [make_payment() for _ in range(5)]
+    client = FakeClient()
+
+    assert write_payments(client, payments) == 5
+
+    assert [len(data) for _, data, _ in client.calls] == [2, 2, 1]
+    assert {table for table, _, _ in client.calls} == {"payments"}
+    assert all(columns == list(PAYMENT_COLUMNS) for _, _, columns in client.calls)
+    assert [row for _, data, _ in client.calls for row in data] == [
+        payment_to_tuple(p) for p in payments
+    ]
+
+
+def test_write_labels_inserts_in_batches(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sink, "BATCH_SIZE", 3)
+    client = FakeClient()
+
+    assert write_labels(client, [make_label() for _ in range(3)]) == 3
+
+    assert [(table, len(data)) for table, data, _ in client.calls] == [("fraud_labels", 3)]
+
+
+def test_write_nothing_makes_no_insert() -> None:
+    client = FakeClient()
+    assert write_payments(client, []) == 0
+    assert client.calls == []
+
+
+def test_settings_defaults_match_env_example() -> None:
+    lines = (REPO_ROOT / ".env.example").read_text().splitlines()
+    example = dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
+    assert ClickHouseSettings.from_env(example) == ClickHouseSettings()
+
+
+def test_settings_read_env_and_ignore_blank_values() -> None:
+    settings = ClickHouseSettings.from_env(
+        {"CLICKHOUSE_HOST": "ch.local", "CLICKHOUSE_HTTP_PORT": " 18123 ", "CLICKHOUSE_DB": " "}
+    )
+    assert (settings.host, settings.port, settings.database) == ("ch.local", 18123, "antifraud")
+
+
+@pytest.mark.parametrize("port", ["abc", "0", "70000"])
+def test_settings_reject_bad_port(port: str) -> None:
+    with pytest.raises(ValidationError):
+        ClickHouseSettings.from_env({"CLICKHOUSE_HTTP_PORT": port})
+
+
+@pytest.fixture
+def scratch_db() -> Iterator[ClickHouseSettings]:
+    """A throwaway copy of the antifraud schema, so the test never touches real data."""
+    load_dotenv(REPO_ROOT / ".env")
+    settings = ClickHouseSettings.from_env(os.environ).model_copy(update={"database": TEST_DB})
+    admin = get_clickhouse_client(settings.model_copy(update={"database": "default"}))
+    schema = INIT_SQL.read_text().replace("antifraud", TEST_DB)
+    for statement in filter(str.strip, schema.split(";")):
+        admin.command(statement)
+    try:
+        yield settings
+    finally:
+        admin.command(f"DROP DATABASE IF EXISTS {TEST_DB}")
+        admin.close()
+
+
+@pytest.mark.integration
+def test_replace_dataset_round_trip_without_duplicates(
+    scratch_db: ClickHouseSettings,
+) -> None:
+    world = build_world(42, 50)
+    honest, profiles = generate_payments(stage_rng(42, "payments"), world, START, 5)
+    payments, labels = inject_fraud(stage_rng(42, "fraud"), world, honest, profiles, 0.2, START, 5)
+    client = get_clickhouse_client(scratch_db)
+    try:
+        for _ in range(2):
+            written = replace_dataset(client, payments, labels)
+            assert written == (len(payments), len(labels))
+            assert count_rows(client, "payments") == len(payments)
+            assert count_rows(client, "fraud_labels") == len(labels)
+
+        assert sum(s.payments for s in fraud_by_scenario(client)) == len(labels)
+
+        sample = next(p for p in payments if p.device_id is None)
+        stored = client.query(
+            f"SELECT {', '.join(PAYMENT_COLUMNS)} FROM payments WHERE id = %(id)s",
+            parameters={"id": sample.id},
+        ).result_rows
+        expected = list(payment_to_tuple(sample))
+        expected[1] = sample.ts.replace(tzinfo=None)  # the client reads UTC back as naive
+        assert [list(row) for row in stored] == [expected]
+    finally:
+        client.close()
