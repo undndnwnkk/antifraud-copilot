@@ -20,7 +20,10 @@ QUERY_NAMES = {
     "in_then_out",
 }
 PARAM = re.compile(r"\{(\w+):([^{}]+)\}")
-MAX_GRANULES_PER_READ = 4
+MAX_GRANULES_PER_PART = 2
+PRIMARY_KEY = re.compile(
+    r"PrimaryKey[\s│]+Keys:[\s│]+(\w+)[\s\S]*?Parts: (\d+)/\d+[\s│]+Granules: (\d+)/\d+"
+)
 
 
 class Episode(NamedTuple):
@@ -195,8 +198,8 @@ def test_query_reads_few_granules_by_client(
     reads = plan.split("ReadFromMergeTree (")[1:]
     assert reads, plan
     for read in reads:
-        granules = re.search(r"Parts: \d+ \| Granules: (\d+)", read)
-        primary_key = re.search(r"PrimaryKey[\s│]+Keys:[\s│]+(\w+)", read)
-        assert granules and primary_key, read
-        assert primary_key.group(1) == "client_id", read
-        assert int(granules.group(1)) <= MAX_GRANULES_PER_READ, read
+        primary_key = PRIMARY_KEY.search(read)
+        assert primary_key, read
+        first_key, parts, granules = primary_key.groups()
+        assert first_key == "client_id", read
+        assert int(granules) <= MAX_GRANULES_PER_PART * int(parts), read
