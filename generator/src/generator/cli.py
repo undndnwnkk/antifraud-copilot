@@ -159,7 +159,8 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--ch-url",
         metavar="URL",
-        help="http://user:password@host:8123/database, labels go to <database>_truth"
+        help="http://user@host:8123/database, password from CLICKHOUSE_PASSWORD;"
+        " labels go to <database>_truth"
         " unless ?truth_database=name; default: CLICKHOUSE_* from env or .env",
     )
     parser.add_argument(

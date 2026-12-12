@@ -151,13 +151,14 @@ def test_bad_flags_exit_with_usage_error(
 
 def test_bad_ch_url_exits_with_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--ch-url", "ftp://localhost", "--clients", "5", "--days", "3"]) == EXIT_USAGE
-    assert "http://user:password@host" in capsys.readouterr().err
+    assert "http://user@host" in capsys.readouterr().err
 
 
 def test_unreachable_clickhouse_is_one_short_line(
-    capsys: pytest.CaptureFixture[str], tmp_path: Path
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    url = "http://default:hunter2@127.0.0.1:1/antifraud"
+    monkeypatch.setenv("CLICKHOUSE_PASSWORD", "hunter2")
+    url = "http://default@127.0.0.1:1/antifraud"
     code = main(["--ch-url", url, "--clients", "5", "--days", "3", "--alerts", str(tmp_path / "a")])
 
     assert code == EXIT_CLICKHOUSE

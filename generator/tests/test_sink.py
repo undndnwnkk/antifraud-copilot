@@ -181,17 +181,23 @@ def test_settings_reject_bad_port(port: str) -> None:
 def test_ch_url_overrides_env_parts() -> None:
     settings = ClickHouseSettings.from_env(
         {**PASSWORD, "CLICKHOUSE_TRUTH_DB": "antifraud_truth"},
-        url="http://reader:p%40ss@ch.local:18123/analytics",
+        url="http://reader@ch.local:18123/analytics",
     )
     assert settings.model_dump() == {
         "host": "ch.local",
         "port": 18123,
         "username": "reader",
-        "password": "p@ss",
+        "password": "secret",
         "database": "analytics",
         "truth_database": "analytics_truth",
     }
     assert settings.url() == "http://reader@ch.local:18123/analytics"
+
+
+@pytest.mark.parametrize("url", ["http://reader:p%40ss@ch.local", "http://reader:@ch.local"])
+def test_ch_url_rejects_password(url: str) -> None:
+    with pytest.raises(ValueError, match="CLICKHOUSE_PASSWORD"):
+        ClickHouseSettings.from_env(PASSWORD, url=url)
 
 
 def test_ch_url_keeps_env_for_parts_it_lacks() -> None:

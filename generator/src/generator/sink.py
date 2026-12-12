@@ -64,7 +64,7 @@ class ClickHouseSettings(BaseModel):
         """Unset or blank variables fall back to defaults; missing or malformed ones raise
         ValidationError naming the variable.
 
-        A url like http://user:password@host:8123/database overrides the parts it has. Its
+        A url like http://user@host:8123/database overrides the parts it has. Its
         database also moves labels to <database>_truth, or to ?truth_database=name, so that
         pointing at another database never touches the default labels.
         """
@@ -268,14 +268,17 @@ _MISSING_SCHEMA = re.compile(r"\((UNKNOWN_DATABASE|UNKNOWN_TABLE)\)")
 def _url_values(url: str) -> dict[str, str]:
     parts = urlsplit(url)
     if parts.scheme != "http" or not parts.hostname:
-        raise ValueError("ClickHouse URL must look like http://user:password@host:8123/database")
+        raise ValueError("ClickHouse URL must look like http://user@host:8123/database")
+    if parts.password is not None:
+        raise ValueError(
+            "ClickHouse URL must not contain a password, it would show in the process list: "
+            "set CLICKHOUSE_PASSWORD instead"
+        )
     values = {"CLICKHOUSE_HOST": parts.hostname}
     if parts.port is not None:
         values["CLICKHOUSE_HTTP_PORT"] = str(parts.port)
     if parts.username:
         values["CLICKHOUSE_USER"] = unquote(parts.username)
-    if parts.password:
-        values["CLICKHOUSE_PASSWORD"] = unquote(parts.password)
     if database := parts.path.strip("/"):
         values["CLICKHOUSE_DB"] = database
         values["CLICKHOUSE_TRUTH_DB"] = f"{database}_truth"
