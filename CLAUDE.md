@@ -11,6 +11,7 @@ Brief for AI assistants working in this repo. What the project is, architecture,
 - `generator/` — Python generator of synthetic payments.
 - `api/` — API contracts.
 - `deploy/compose/` — local infra (docker compose) and Postgres init scripts.
+- `migrations/clickhouse/` — goose SQL migrations for ClickHouse (`make migrate-*`).
 - `scripts/` — dev scripts (`smoke.sh`).
 - `docs/` — design notes.
 - `bin/`, `.tools/` — build output and pinned tools, gitignored.
@@ -30,6 +31,8 @@ make py-lint py-test       # Python: ruff check + format check + mypy, pytest
 make py-fmt                # Python: ruff --fix + ruff format
 make py-test-integration   # Python tests marked integration, needs make up
 make gen                   # generate payments into ClickHouse, needs make up; GEN_ARGS="--seed 7 --dry-run"
+make migrate               # apply pending ClickHouse migrations, needs make up; make migrate-status / migrate-down
+make migrate-create NAME=add_merchants   # new goose SQL migration in migrations/clickhouse/
 ```
 
 ## Conventions
@@ -64,7 +67,8 @@ make gen                   # generate payments into ClickHouse, needs make up; G
 - Do not set `PORT` in `.env`: every Go service reads it, they would all bind the same port. Defaults: gateway 8080, ingest 8081, scoring 8082, case-api 8083.
 - Postgres listens on host port **5433**, not 5432.
 - Kafka: from the host use `localhost:9092`; from containers `kafka:29092`.
-- The Postgres and ClickHouse init scripts (`deploy/compose/postgres/init/`, `deploy/clickhouse/init/`) run only on an empty volume. After changing DB credentials or init SQL: `make clean && make up`.
+- The Postgres init scripts (`deploy/compose/postgres/init/`) run only on an empty volume. After changing DB credentials or init SQL: `make clean && make up && make migrate`.
+- ClickHouse schema lives only in `migrations/clickhouse/`. Never edit an applied migration: add the next number. ClickHouse has no transactional DDL, so write `CREATE ... IF NOT EXISTS` / `DROP ... IF EXISTS` to make a half-applied migration safe to rerun. Database names come from env via `-- +goose ENVSUB ON` (`${CLICKHOUSE_DB}`, `${CLICKHOUSE_TRUTH_DB}`), so tests apply the same files to scratch databases.
 
 ## How to verify changes
 

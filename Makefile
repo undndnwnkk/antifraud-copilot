@@ -10,10 +10,15 @@ LDFLAGS    ?= -s -w
 GOTESTARGS ?= -count=1
 
 # Tooling is installed into the repo, versioned by file name, so bumping the
-# version below triggers a reinstall on the next `make lint`.
+# version below triggers a reinstall on the next target that uses the tool.
 TOOLS_DIR             := $(CURDIR)/.tools
 GOLANGCI_LINT_VERSION ?= v2.16.0
 GOLANGCI_LINT         := $(TOOLS_DIR)/golangci-lint-$(GOLANGCI_LINT_VERSION)
+GOOSE_VERSION         ?= v3.30.2
+GOOSE                 := $(TOOLS_DIR)/goose-$(GOOSE_VERSION)
+
+# For now every migration target works on ClickHouse.
+MIGRATIONS_DIR ?= migrations/clickhouse
 
 PY_DIR ?= generator
 UV     := uv run --directory $(PY_DIR)
@@ -32,7 +37,7 @@ define require_service
 endef
 
 .PHONY: help build test lint lint-fix fmt tidy up down ps logs smoke clean clean-bin \
-	py-lint py-test py-test-integration py-fmt gen
+	py-lint py-test py-test-integration py-fmt gen migrate migrate-status migrate-create migrate-down
 
 help: ## Show this help
 	@echo "Usage: make <target>"
@@ -79,6 +84,35 @@ $(GOLANGCI_LINT):
 	GOBIN=$(TOOLS_DIR) $(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 	@mv $(TOOLS_DIR)/golangci-lint $@
 
+$(GOOSE):
+	@echo "==> installing goose $(GOOSE_VERSION)"
+	@mkdir -p $(TOOLS_DIR)
+	GOBIN=$(TOOLS_DIR) $(GO) install github.com/pressly/goose/v3/cmd/goose@$(GOOSE_VERSION)
+	@mv $(TOOLS_DIR)/goose $@
+
+## ---------- Migrations (goose, ClickHouse) ----------
+
+# Loads $(ENV_FILE) and runs goose against ClickHouse over the native protocol.
+# -env=none: goose would otherwise read .env itself, looking for GOOSE_* vars.
+GOOSE_CH = set -a && . "$(abspath $(ENV_FILE))" && \
+	CLICKHOUSE_DB="$${CLICKHOUSE_DB:-antifraud}" && \
+	CLICKHOUSE_TRUTH_DB="$${CLICKHOUSE_TRUTH_DB:-antifraud_truth}" && set +a && \
+	$(GOOSE) -env=none -dir $(MIGRATIONS_DIR) clickhouse \
+	"clickhouse://$${CLICKHOUSE_USER:-default}:$${CLICKHOUSE_PASSWORD}@$${CLICKHOUSE_HOST:-localhost}:$${CLICKHOUSE_NATIVE_PORT:-9000}/$${CLICKHOUSE_DB}"
+
+migrate: $(ENV_FILE) $(GOOSE) ## Apply all pending migrations, needs make up
+	$(GOOSE_CH) up
+
+migrate-status: $(ENV_FILE) $(GOOSE) ## Show which migrations are applied, needs make up
+	$(GOOSE_CH) status
+
+migrate-create: $(GOOSE) ## Create an SQL migration, e.g. make migrate-create NAME=add_merchants
+	@test -n "$(NAME)" || { echo "error: set NAME, e.g. make migrate-create NAME=add_merchants" >&2; exit 1; }
+	$(GOOSE) -env=none -dir $(MIGRATIONS_DIR) -s create $(NAME) sql
+
+migrate-down: $(ENV_FILE) $(GOOSE) ## Roll back the last applied migration, needs make up
+	$(GOOSE_CH) down
+
 ## ---------- Python (uv, PY_DIR=generator) ----------
 
 py-lint: ## Lint Python: ruff check, ruff format --check, mypy
@@ -89,8 +123,8 @@ py-lint: ## Lint Python: ruff check, ruff format --check, mypy
 py-test: ## Run Python tests
 	$(UV) pytest
 
-py-test-integration: ## Run Python integration tests, needs make up
-	$(UV) pytest -m integration
+py-test-integration: $(GOOSE) ## Run Python integration tests on scratch databases, needs make up
+	GOOSE=$(GOOSE) MIGRATIONS_DIR=$(abspath $(MIGRATIONS_DIR)) $(UV) pytest -m integration
 
 gen: $(ENV_FILE) ## Generate payments into ClickHouse, needs make up; flags: GEN_ARGS="--seed 7"
 	$(UV) generator $(GEN_ARGS)

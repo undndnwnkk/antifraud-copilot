@@ -33,7 +33,7 @@ from generator.sink import (
 from generator.world import build_world, stage_rng
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-INIT_SQL = REPO_ROOT / "deploy" / "clickhouse" / "init" / "001_raw.sql"
+PAYMENTS_SQL = REPO_ROOT / "migrations" / "clickhouse" / "00002_payments.sql"
 
 
 class FakeClient:
@@ -77,7 +77,7 @@ def test_columns_follow_model_fields() -> None:
 
 
 def schema_column(name: str) -> str:
-    match = re.search(rf"^\s+{name} (.+?),?$", INIT_SQL.read_text(), re.MULTILINE)
+    match = re.search(rf"^\s+{name} (.+?),?$", PAYMENTS_SQL.read_text(), re.MULTILINE)
     assert match
     return match.group(1)
 
@@ -275,7 +275,7 @@ def test_replace_dataset_round_trip_without_duplicates(
             "SELECT name FROM system.tables WHERE database = %(db)s",
             parameters={"db": scratch_db.database},
         ).result_rows
-        assert tables == [("payments",)]
+        assert {name for (name,) in tables} == {"payments", "goose_db_version"}
 
         sample = next(p for p in payments if p.device_id is None)
         stored = client.query(
