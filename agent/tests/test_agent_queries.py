@@ -117,6 +117,15 @@ integration = pytest.mark.integration
 
 
 @integration
+def test_scenarios_match_fraud_labels(owner: Client, truth_database: str) -> None:
+    rows = owner.query(f"SELECT DISTINCT scenario FROM {truth_database}.{LABELS_TABLE}")
+    labelled = {row[0] for row in rows.result_rows}
+    assert labelled == {scenario.value for scenario in FraudScenario}, (
+        "fraud_labels and FraudScenario differ: update FraudScenario in this test"
+    )
+
+
+@integration
 def test_client_history_contains_every_episode(
     agent: Client, episodes: dict[FraudScenario, list[Episode]]
 ) -> None:
