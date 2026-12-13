@@ -47,8 +47,8 @@ def to_anthropic_messages(messages: list[Message]) -> list[BetaMessageParam]:
 
 
 def assistant_blocks(message: Message) -> list[BetaContentBlockParam]:
-    if message.raw_content:
-        return cast(list[BetaContentBlockParam], message.raw_content)
+    if message.provider_state:
+        return cast(list[BetaContentBlockParam], message.provider_state)
     blocks: list[BetaContentBlockParam] = []
     if message.text:
         blocks.append({"type": "text", "text": message.text})
@@ -90,7 +90,7 @@ def from_anthropic(reply: BetaMessage) -> Response:
         stop_reason=anthropic_stop_reason_convert(reply.stop_reason),
         text="".join(texts) or None,
         tool_calls=tool_calls,
-        raw_content=[block.to_dict() for block in reply.content],
+        provider_state=[block.to_dict() for block in reply.content],
     )
 
 

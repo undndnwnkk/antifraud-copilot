@@ -148,7 +148,7 @@ def test_reply_with_text() -> None:
 def test_assistant_turn_is_sent_back_with_thinking() -> None:
     response = from_anthropic(reply([THINKING, TOOL_USE], "tool_use"))
     assistant = Message(
-        role="assistant", tool_calls=response.tool_calls, raw_content=response.raw_content
+        role="assistant", tool_calls=response.tool_calls, provider_state=response.provider_state
     )
     assert to_anthropic_messages([assistant]) == [
         {"role": "assistant", "content": [THINKING, TOOL_USE]}

@@ -15,7 +15,7 @@ query catalog in `queries/` and only suggests a decision: a human analyst decide
 The Anthropic provider sends requests with server-side refusal fallbacks
 (`fallbacks="default"`): if the model declines for policy reasons, the API reruns the request on a
 fallback model in the same call; a refusal that remains comes back as `stop_reason="refusal"`.
-`raw_content` keeps the reply's content blocks, thinking included, so the assistant turn goes back
+`provider_state` keeps the reply's content blocks, thinking included, so the assistant turn goes back
 to the API unchanged, as it requires.
 
 ## Settings

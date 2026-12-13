@@ -28,7 +28,7 @@ class Message(BaseModel):
     text: str = ""
     tool_calls: list[ToolCall] = Field(default_factory=list)
     tool_call_id: str | None = None
-    raw_content: list[dict[str, Any]] = Field(default_factory=list)
+    provider_state: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class Response(BaseModel):
@@ -37,7 +37,7 @@ class Response(BaseModel):
     stop_reason: StopReason
     text: str | None = None
     tool_calls: list[ToolCall] = Field(default_factory=list)
-    raw_content: list[dict[str, Any]] = Field(default_factory=list)
+    provider_state: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class LLMProvider(Protocol):
