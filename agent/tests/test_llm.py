@@ -1,6 +1,8 @@
-from typing import Any, Literal
+from types import SimpleNamespace
+from typing import Any, Literal, cast
 
 import pytest
+from anthropic import Anthropic, omit
 from anthropic.types.beta import BetaMessage
 from pydantic import SecretStr
 
@@ -172,3 +174,36 @@ def test_stop_reason_convert(anthropic_reason: str, expected: str) -> None:
 def test_unsupported_stop_reason_fails(anthropic_reason: str | None) -> None:
     with pytest.raises(ValueError, match="unsupported stop_reason"):
         anthropic_stop_reason_convert(anthropic_reason)
+
+
+class FakeMessages:
+    def __init__(self) -> None:
+        self.requests: list[dict[str, Any]] = []
+
+    def create(self, **request: Any) -> BetaMessage:
+        self.requests.append(request)
+        return reply([{"type": "text", "text": "ok"}], "end_turn")
+
+
+def fake_provider() -> tuple[AnthropicProvider, FakeMessages]:
+    messages = FakeMessages()
+    client = SimpleNamespace(beta=SimpleNamespace(messages=messages))
+    return AnthropicProvider(cast(Anthropic, client), "claude-opus-5-5"), messages
+
+
+def test_complete_sends_system_prompt() -> None:
+    provider, sent = fake_provider()
+    response = provider.complete(
+        "You suggest, the analyst decides.", [Message(role="user", text="check client 42")], []
+    )
+    assert response.text == "ok"
+    (request,) = sent.requests
+    assert request["system"] == "You suggest, the analyst decides."
+    assert request["messages"] == [{"role": "user", "content": "check client 42"}]
+    assert request["tools"] is omit
+
+
+def test_complete_omits_empty_system_prompt() -> None:
+    provider, sent = fake_provider()
+    provider.complete("", [Message(role="user", text="hi")], [])
+    assert sent.requests[0]["system"] is omit

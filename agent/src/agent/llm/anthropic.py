@@ -99,10 +99,11 @@ class AnthropicProvider:
         self._client = client
         self._model = model_name
 
-    def complete(self, messages: list[Message], tools: list[ToolSpec]) -> Response:
+    def complete(self, system: str, messages: list[Message], tools: list[ToolSpec]) -> Response:
         reply = self._client.beta.messages.create(
             model=self._model,
             max_tokens=MAX_TOKENS,
+            system=system or omit,
             messages=to_anthropic_messages(messages),
             tools=[to_anthropic_tool(tool) for tool in tools] or omit,
             betas=[FALLBACK_BETA],
