@@ -50,6 +50,16 @@ def test_factory_makes_anthropic_provider() -> None:
     assert isinstance(make_provider(settings("anthropic", "sk-ant-test")), AnthropicProvider)
 
 
+def test_factory_limits_anthropic_client() -> None:
+    limited = settings("anthropic", "sk-ant-test").model_copy(
+        update={"llm_timeout_seconds": 15, "llm_max_retries": 1}
+    )
+    provider = make_provider(limited)
+    assert isinstance(provider, AnthropicProvider)
+    assert provider._client.timeout == 15
+    assert provider._client.max_retries == 1
+
+
 def test_factory_fails_for_ollama() -> None:
     with pytest.raises(NotImplementedError, match="ollama is not implemented yet"):
         make_provider(settings("ollama", None))

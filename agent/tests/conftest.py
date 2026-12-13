@@ -11,6 +11,8 @@ from pydantic import SecretStr
 from agent.ch import connect
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+CONNECT_TIMEOUT_SECONDS = 5
+SEND_RECEIVE_TIMEOUT_SECONDS = 30
 
 
 def require_env(*names: str) -> list[str]:
@@ -31,7 +33,13 @@ def truth_database() -> str:
 @pytest.fixture
 def agent() -> Iterator[Client]:
     url, user, password = require_env("CH_URL", "CH_AGENT_USER", "CH_AGENT_PASSWORD")
-    client = connect(url, user, SecretStr(password))
+    client = connect(
+        url,
+        user,
+        SecretStr(password),
+        connect_timeout=CONNECT_TIMEOUT_SECONDS,
+        send_receive_timeout=SEND_RECEIVE_TIMEOUT_SECONDS,
+    )
     try:
         yield client
     finally:
@@ -47,6 +55,8 @@ def owner() -> Iterator[Client]:
         username=os.environ.get("CLICKHOUSE_USER", "").strip() or "default",
         password=password,
         database=os.environ.get("CLICKHOUSE_DB", "").strip() or "antifraud",
+        connect_timeout=CONNECT_TIMEOUT_SECONDS,
+        send_receive_timeout=SEND_RECEIVE_TIMEOUT_SECONDS,
     )
     try:
         yield client

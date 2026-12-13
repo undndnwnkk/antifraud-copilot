@@ -11,12 +11,20 @@ ENV = {
     "LLM_MODEL": "claude-opus-5-5",
     "ANTHROPIC_API_KEY": "sk-ant-test-key",
 }
+TIMEOUTS = (
+    "LLM_TIMEOUT_SECONDS",
+    "LLM_MAX_RETRIES",
+    "CH_CONNECT_TIMEOUT_SECONDS",
+    "CH_SEND_RECEIVE_TIMEOUT_SECONDS",
+)
 
 
 @pytest.fixture(autouse=True)
 def env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name, value in ENV.items():
         monkeypatch.setenv(name, value)
+    for name in TIMEOUTS:
+        monkeypatch.delenv(name, raising=False)
 
 
 def load() -> Settings:
@@ -73,3 +81,28 @@ def test_repr_hides_secrets() -> None:
     for shown in (repr(settings), str(settings), settings.model_dump_json()):
         assert ENV["CH_AGENT_PASSWORD"] not in shown
         assert ENV["ANTHROPIC_API_KEY"] not in shown
+
+
+def test_timeouts_have_defaults() -> None:
+    settings = load()
+    assert settings.llm_timeout_seconds == 60
+    assert settings.llm_max_retries == 2
+    assert settings.ch_connect_timeout_seconds == 5
+    assert settings.ch_send_receive_timeout_seconds == 10
+
+
+def test_timeouts_come_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "30")
+    monkeypatch.setenv("CH_SEND_RECEIVE_TIMEOUT_SECONDS", "3")
+    settings = load()
+    assert settings.llm_timeout_seconds == 30
+    assert settings.ch_send_receive_timeout_seconds == 3
+
+
+@pytest.mark.parametrize(
+    "name", ["LLM_TIMEOUT_SECONDS", "CH_CONNECT_TIMEOUT_SECONDS", "CH_SEND_RECEIVE_TIMEOUT_SECONDS"]
+)
+def test_rejects_zero_timeout(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    monkeypatch.setenv(name, "0")
+    with pytest.raises(ValidationError, match="greater than 0"):
+        load()

@@ -1,7 +1,7 @@
 from typing import Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import SecretStr, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     llm_provider: Literal["anthropic", "ollama"]
     llm_model: str
     anthropic_api_key: SecretStr | None = None
+    llm_timeout_seconds: float = Field(default=60, gt=0)
+    llm_max_retries: int = Field(default=2, ge=0)
+    ch_connect_timeout_seconds: int = Field(default=5, gt=0)
+    ch_send_receive_timeout_seconds: int = Field(default=10, gt=0)
 
     @field_validator("ch_url")
     @classmethod

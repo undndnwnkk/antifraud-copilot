@@ -28,6 +28,10 @@ to the API unchanged, as it requires.
 | `LLM_PROVIDER` | yes | `anthropic` or `ollama` (not implemented yet) |
 | `LLM_MODEL` | yes | model id, e.g. `claude-opus-5-5` |
 | `ANTHROPIC_API_KEY` | with `anthropic` | API key |
+| `LLM_TIMEOUT_SECONDS` | no, 60 | timeout of one LLM request |
+| `LLM_MAX_RETRIES` | no, 2 | SDK retries; a step waits at most timeout × (retries + 1) |
+| `CH_CONNECT_TIMEOUT_SECONDS` | no, 5 | ClickHouse connect timeout |
+| `CH_SEND_RECEIVE_TIMEOUT_SECONDS` | no, 10 | ClickHouse read timeout; the server stops queries at 5 s |
 
 Secrets have no defaults, and empty values count as unset. `repr(settings)` masks them.
 
