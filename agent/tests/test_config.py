@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -106,3 +108,8 @@ def test_rejects_zero_timeout(monkeypatch: pytest.MonkeyPatch, name: str) -> Non
     monkeypatch.setenv(name, "0")
     with pytest.raises(ValidationError, match="greater than 0"):
         load()
+
+
+def test_env_file_is_the_repo_one() -> None:
+    repo_env = Path(__file__).resolve().parents[2] / ".env"
+    assert Settings.model_config["env_file"] == repo_env

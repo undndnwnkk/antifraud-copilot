@@ -5,7 +5,7 @@ query catalog in `queries/` and only suggests a decision: a human analyst decide
 
 ## Layout
 
-- `src/agent/config.py`: `Settings`, read from env and the repo `.env` (pydantic-settings).
+- `src/agent/config.py`: `Settings`, read from env and the repo root `.env`, whatever the current directory (pydantic-settings).
 - `src/agent/ch.py`: ClickHouse client for `agent_ro`.
 - `src/agent/llm/base.py`: `LLMProvider` protocol and its own types (`Message`, `ToolSpec`,
   `ToolCall`, `Response`), so SDK types stay inside the providers.
