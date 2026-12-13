@@ -18,8 +18,7 @@ GOOSE                 := $(TOOLS_DIR)/goose-$(GOOSE_VERSION)
 MIGRATIONS_DIR ?= migrations/clickhouse
 GOOSE_TABLE    ?= default.goose_db_version
 
-PY_DIR ?= generator
-UV     := uv run --directory $(PY_DIR)
+PY_DIRS  ?= generator agent
 GEN_ARGS ?=
 
 COMPOSE_FILE ?= deploy/compose/docker-compose.yml
@@ -104,23 +103,36 @@ migrate-create: $(GOOSE) ## Create an SQL migration, e.g. make migrate-create NA
 migrate-down: $(ENV_FILE) $(GOOSE) ## Roll back the last applied migration, needs make up
 	$(GOOSE_CH) down
 
-py-lint: ## Lint Python: ruff check, ruff format --check, mypy
-	$(UV) ruff check
-	$(UV) ruff format --check
-	$(UV) mypy
+py-lint: ## Lint Python projects (generator, agent): ruff check, ruff format --check, mypy
+	@set -e; for dir in $(PY_DIRS); do \
+		echo "==> $$dir"; \
+		uv run --directory $$dir ruff check; \
+		uv run --directory $$dir ruff format --check; \
+		uv run --directory $$dir mypy; \
+	done
 
-py-test: ## Run Python tests
-	$(UV) pytest
+py-test: ## Run Python tests of every project
+	@set -e; for dir in $(PY_DIRS); do \
+		echo "==> $$dir"; \
+		uv run --directory $$dir pytest; \
+	done
 
-py-test-integration: $(GOOSE) ## Run Python integration tests on scratch databases, needs make up
-	GOOSE=$(GOOSE) MIGRATIONS_DIR=$(abspath $(MIGRATIONS_DIR)) $(UV) pytest -m integration
+py-test-integration: $(GOOSE) ## Run Python integration tests, needs make up, make migrate and make gen
+	@set -e; for dir in $(PY_DIRS); do \
+		echo "==> $$dir"; \
+		GOOSE=$(GOOSE) MIGRATIONS_DIR=$(abspath $(MIGRATIONS_DIR)) \
+			uv run --directory $$dir pytest -m integration; \
+	done
 
 gen: $(ENV_FILE) ## Generate payments into ClickHouse, needs make up; flags: GEN_ARGS="--seed 7"
-	$(UV) generator $(GEN_ARGS)
+	uv run --directory generator generator $(GEN_ARGS)
 
-py-fmt: ## Format Python and apply ruff auto-fixes
-	$(UV) ruff check --fix
-	$(UV) ruff format
+py-fmt: ## Format Python and apply ruff auto-fixes in every project
+	@set -e; for dir in $(PY_DIRS); do \
+		echo "==> $$dir"; \
+		uv run --directory $$dir ruff check --fix; \
+		uv run --directory $$dir ruff format; \
+	done
 
 $(ENV_FILE):
 	@echo "error: $(ENV_FILE) not found; create it: cp .env.example $(ENV_FILE)" >&2

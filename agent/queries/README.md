@@ -23,7 +23,7 @@ Parameter types: `client_id UUID`, `at DateTime64(3, 'UTC')`, `days`, `hours`, `
 
 ## Tests
 
-`generator/tests/test_agent_queries.py`: a static check of every file, then, as `agent_ro`, each query against every labelled episode of the scenario it targets. Only the test reads `fraud_labels`, as the owner. `EXPLAIN indexes = 1` is checked too: every read goes through the primary key starting with `client_id` and touches at most 2 granules per part. Needs `make up migrate gen`.
+`agent/tests/test_agent_queries.py`: a static check of every file, then, as `agent_ro`, each query against every labelled episode of the scenario it targets. Only the test reads `fraud_labels`, as the owner. `EXPLAIN indexes = 1` is checked too: every read goes through the primary key starting with `client_id` and touches at most 2 granules per part. Needs `make up migrate gen`.
 
 ## Benchmark
 

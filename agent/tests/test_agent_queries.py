@@ -1,5 +1,6 @@
 import re
 from datetime import datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, NamedTuple
 from uuid import UUID
@@ -7,10 +8,7 @@ from uuid import UUID
 import pytest
 from clickhouse_connect.driver.client import Client
 
-from generator.models import FraudScenario
-from generator.sink import ClickHouseSettings, labels_table
-
-QUERIES_DIR = Path(__file__).resolve().parents[2] / "agent" / "queries"
+QUERIES_DIR = Path(__file__).resolve().parents[1] / "queries"
 QUERY_NAMES = {
     "client_history",
     "client_baseline",
@@ -21,9 +19,16 @@ QUERY_NAMES = {
 }
 PARAM = re.compile(r"\{(\w+):([^{}]+)\}")
 MAX_GRANULES_PER_PART = 2
+LABELS_TABLE = "fraud_labels"
 PRIMARY_KEY = re.compile(
     r"PrimaryKey[\s│]+Keys:[\s│]+(\w+)[\s\S]*?Parts: (\d+)/\d+[\s│]+Granules: (\d+)/\d+"
 )
+
+
+class FraudScenario(StrEnum):
+    CARD_TESTING = "card_testing"
+    ATO = "ato"
+    MONEY_MULE = "money_mule"
 
 
 class Episode(NamedTuple):
@@ -66,14 +71,12 @@ def run(agent: Client, name: str, **params: object) -> list[dict[str, Any]]:
 
 
 @pytest.fixture
-def episodes(
-    owner: Client, owner_settings: ClickHouseSettings
-) -> dict[FraudScenario, list[Episode]]:
+def episodes(owner: Client, truth_database: str) -> dict[FraudScenario, list[Episode]]:
     rows = owner.query(
         f"SELECT l.scenario, l.case_id, any(l.client_id), groupArray(p.id), "
         f"groupArray(p.device_id), max(p.ts), count(), countIf(p.status = 'declined'), "
         f"max(p.amount_kopecks) "
-        f"FROM {labels_table(owner_settings.truth_database)} AS l "
+        f"FROM {truth_database}.{LABELS_TABLE} AS l "
         f"INNER JOIN payments AS p ON p.id = l.payment_id "
         f"GROUP BY l.scenario, l.case_id"
     ).result_rows

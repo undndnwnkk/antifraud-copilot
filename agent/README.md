@@ -1,0 +1,38 @@
+# agent
+
+AI agent that investigates antifraud cases. It reads ClickHouse as `agent_ro` through the
+query catalog in `queries/` and only suggests a decision: a human analyst decides.
+
+## Layout
+
+- `src/agent/config.py`: `Settings`, read from env and the repo `.env` (pydantic-settings).
+- `src/agent/ch.py`: ClickHouse client for `agent_ro`.
+- `src/agent/llm/base.py`: `LLMProvider` protocol and its own types (`Message`, `ToolSpec`,
+  `ToolCall`, `Response`), so SDK types stay inside the providers.
+- `src/agent/llm/anthropic.py`: Claude via the Anthropic SDK; `llm/ollama.py` is a stub.
+- `src/agent/llm/factory.py`: `make_provider(settings)` picks the provider by `LLM_PROVIDER`.
+
+The Anthropic provider sends requests with server-side refusal fallbacks
+(`fallbacks="default"`): if the model declines for policy reasons, the API reruns the request on a
+fallback model in the same call; a refusal that remains comes back as `stop_reason="refusal"`.
+`raw_content` keeps the reply's content blocks, thinking included, so the assistant turn goes back
+to the API unchanged, as it requires.
+
+## Settings
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `CH_URL` | yes | ClickHouse HTTP URL with the database, no password: `http://localhost:8123/antifraud` |
+| `CH_AGENT_USER` | yes | read-only ClickHouse user, `agent_ro` |
+| `CH_AGENT_PASSWORD` | yes | its password |
+| `LLM_PROVIDER` | yes | `anthropic` or `ollama` (not implemented yet) |
+| `LLM_MODEL` | yes | model id, e.g. `claude-opus-5-5` |
+| `ANTHROPIC_API_KEY` | with `anthropic` | API key |
+
+Secrets have no defaults, and empty values count as unset. `repr(settings)` masks them.
+
+## Develop
+
+From the repo root: `make py-lint py-test`, `make py-fmt`. `make py-test-integration` also runs
+`tests/test_agent_queries.py` against the live `antifraud` database, so it needs
+`make up migrate gen`.

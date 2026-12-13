@@ -7,7 +7,7 @@ Brief for AI assistants working in this repo. What the project is, architecture,
 - `cmd/<service>/` — `main.go` per Go service (`gateway`, `ingest`, `scoring`, `case-api`): config, wiring, run. Keep it thin.
 - `internal/<service>/` — business logic of each service (`caseapi`, `gateway`, `ingest`, `scoring`).
 - `internal/platform/` — shared building blocks: `health` (`/healthz`), `httpserver` (PORT config, graceful shutdown), `logging` (slog JSON).
-- `agent/` — Python AI agent (LangGraph + Claude Agent SDK) that investigates cases.
+- `agent/` — Python AI agent (LangGraph + Claude Agent SDK) that investigates cases: `config.py` (settings from env), `ch.py` (ClickHouse as `agent_ro`), `llm/` (`LLMProvider` protocol, provider-neutral types, Anthropic provider, Ollama stub, `make_provider`).
 - `agent/queries/` — the agent's read-only SQL catalog, one query per file, future agent tools; rules and benchmark in its README.
 - `generator/` — Python generator of synthetic payments.
 - `api/` — API contracts.
@@ -29,7 +29,7 @@ make lint                  # golangci-lint (pinned in .tools/); make lint-fix, m
 make up                    # infra, waits for healthy; make down / ps / logs S=kafka
 make smoke                 # end-to-end check of infra + gateway, needs make up
 make clean                 # stops infra and DELETES its volumes
-make py-lint py-test       # Python: ruff check + format check + mypy, pytest
+make py-lint py-test       # Python, every project in PY_DIRS (generator, agent): ruff + mypy, pytest
 make py-fmt                # Python: ruff --fix + ruff format
 make py-test-integration   # Python tests marked integration, needs make up, make migrate and make gen
 make gen                   # generate payments into ClickHouse, needs make up; GEN_ARGS="--seed 7 --dry-run"
@@ -49,7 +49,7 @@ make migrate-create NAME=add_merchants   # new goose SQL migration in migrations
 
 ## Python
 
-- **Tooling:** `uv` only, no pip/poetry. One uv project per component (`generator/`, later `agent/`), each with its own `pyproject.toml`, `uv.lock` (committed) and `.python-version`. Make targets use `uv run --directory <dir> ...`; no venv activation needed. Template for a new component: copy `generator/`.
+- **Tooling:** `uv` only, no pip/poetry. One uv project per component (`generator/`, `agent/`), each with its own `pyproject.toml`, `uv.lock` (committed) and `.python-version`. Make targets use `uv run --directory <dir> ...`; no venv activation needed. Template for a new component: copy `generator/`.
 - **Layout:** src-layout (`src/<package>/`); the package is installed into `.venv`, so import it by name (`from generator import ...`), never via `src.` or relative paths to files.
 - **Python:** 3.12+ (`requires-python`, ruff `target-version`, mypy `python_version`).
 - **Lint & types:** ruff rules `E,F,I,B,UP`; `mypy --strict`. Type hints on every function, tests included.
@@ -63,7 +63,7 @@ make migrate-create NAME=add_merchants   # new goose SQL migration in migrations
 - **Migrations.** Schema lives only in `migrations/clickhouse/`, applied by goose: `make migrate`, `make migrate-status`, `make migrate-down`. Add a change with `make migrate-create NAME=...`, which takes the next number; never edit a migration that has been applied anywhere, write a new one. ClickHouse has no transactional DDL, so use `CREATE ... IF NOT EXISTS` and `DROP ... IF EXISTS`, which keeps a half-applied migration safe to rerun. Database names come from env via `-- +goose ENVSUB ON` (`${CLICKHOUSE_DB}`, `${CLICKHOUSE_TRUTH_DB}`), so integration tests apply the same files to scratch databases. goose connects to `default` and keeps its version table there, outside `antifraud`.
 - **Materialized views** see only rows inserted after they exist, there is no backfill: after a migration adds one, run `make gen`. `TRUNCATE` of the source table does not reach the target, so the generator empties `client_daily` itself. Read `client_daily` with `GROUP BY client_id, day` and `-Merge`; average check is `sum_kopecks / approved_cnt`; `day` is the UTC date.
 - **Agent user.** The agent connects as `agent_ro` (`CH_AGENT_USER`, `CH_AGENT_PASSWORD`): profile `agent_profile` with `readonly = 1` (no writes, no `SET`), `max_execution_time = 5`, `max_result_rows = 10000`, `max_memory_usage` ~500 MB, and `SELECT` on `antifraud.*` only. It is defined in `deploy/clickhouse/users.d/agent.xml`, not in a migration, because users are server-wide while migrations run per database. Its password comes from the container env via `from_env`; after changing it or the XML run `make down && make up`. Compose mounts that one file, not the whole `users.d/`, since the image writes `default-user.xml` there at startup.
-- **Agent queries** live in `agent/queries/*.sql`, one query per file, each a future agent tool: ClickHouse parameters `{name:Type}` only, a `client_id` filter, a fixed `LIMIT`, no database prefix. Rules and timings: `agent/queries/README.md`; tests: `generator/tests/test_agent_queries.py`.
+- **Agent queries** live in `agent/queries/*.sql`, one query per file, each a future agent tool: ClickHouse parameters `{name:Type}` only, a `client_id` filter, a fixed `LIMIT`, no database prefix. Rules and timings: `agent/queries/README.md`; tests: `agent/tests/test_agent_queries.py`.
 - **Benchmarks:** `docs/benchmarks.md`.
 
 ## Never
