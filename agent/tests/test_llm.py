@@ -15,7 +15,16 @@ from agent.llm.anthropic import (
     to_anthropic_messages,
     to_anthropic_tool,
 )
-from agent.llm.base import Completed, Message, TextDelta, ToolCall, ToolCallStarted, ToolSpec, Usage
+from agent.llm.base import (
+    Completed,
+    LLMError,
+    Message,
+    TextDelta,
+    ToolCall,
+    ToolCallStarted,
+    ToolSpec,
+    Usage,
+)
 from agent.llm.factory import make_provider
 
 THINKING = {"type": "thinking", "thinking": "", "signature": "sig"}
@@ -178,7 +187,7 @@ def test_stop_reason_convert(anthropic_reason: str, expected: str) -> None:
 
 @pytest.mark.parametrize("anthropic_reason", ["pause_turn", None])
 def test_unsupported_stop_reason_fails(anthropic_reason: str | None) -> None:
-    with pytest.raises(ValueError, match="unsupported stop_reason"):
+    with pytest.raises(LLMError, match="unsupported stop_reason"):
         anthropic_stop_reason_convert(anthropic_reason)
 
 

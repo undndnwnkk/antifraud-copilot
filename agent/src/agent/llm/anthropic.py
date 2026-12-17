@@ -93,7 +93,7 @@ def anthropic_stop_reason_convert(stop_reason: str | None) -> StopReason:
         case "refusal":
             return "refusal"
         case _:
-            raise ValueError(f"unsupported stop_reason from Anthropic: {stop_reason}")
+            raise LLMError(f"unsupported stop_reason from Anthropic: {stop_reason}")
 
 
 def from_anthropic_usage(usage: BetaUsage) -> Usage:
