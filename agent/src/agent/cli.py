@@ -16,6 +16,7 @@ from agent.app import App, Knowledge, connect_clickhouse, open_app, open_knowled
 from agent.case import AlertRule, Decision
 from agent.config import Settings
 from agent.dossier import Dossier
+from agent.evals.commands import EVAL_COMMANDS, add_eval_commands
 from agent.graph import thread_config
 from agent.mcp_server import serve_stdio
 from agent.pricing import format_usd
@@ -72,6 +73,7 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     search.add_argument("query")
     search.add_argument("--top-k", type=int, default=4)
 
+    add_eval_commands(commands)
     return parser.parse_args(argv)
 
 
@@ -259,6 +261,12 @@ COMMANDS = {
 def main(argv: Sequence[str] | None = None, out: TextIO = sys.stdout) -> int:
     args = parse_args(argv)
     logging.getLogger("clickhouse_connect").setLevel(logging.CRITICAL)
+    if args.command in EVAL_COMMANDS:
+        try:
+            return EVAL_COMMANDS[args.command](args, out)
+        except ValidationError as err:
+            out.write(f"settings: {describe_validation_error(err)}\n")
+            return EXIT_USAGE
     try:
         settings = Settings()
     except ValidationError as err:
