@@ -17,4 +17,5 @@ def connect(
         password=password.get_secret_value(),
         connect_timeout=connect_timeout,
         send_receive_timeout=send_receive_timeout,
+        autogenerate_session_id=False,
     )

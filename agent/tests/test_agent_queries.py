@@ -1,4 +1,5 @@
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -310,3 +311,19 @@ def test_agent_ro_cannot_lift_its_limits(agent: Client) -> None:
 def test_agent_ro_cannot_read_fraud_labels(agent: Client, truth_database: str) -> None:
     with pytest.raises(DatabaseError, match="ACCESS_DENIED|Not enough privileges"):
         agent.query(f"SELECT count() FROM {truth_database}.{LABELS_TABLE}")
+
+
+@integration
+def test_agent_client_runs_queries_concurrently(
+    agent: Client, episodes: dict[FraudScenario, list[Episode]]
+) -> None:
+    episode = episodes[FraudScenario.MONEY_MULE][0]
+    runner = ClickHouseRunner(agent)
+    params = {"client_id": episode.client_id, "at": episode.end, "days": 30}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [
+            pool.submit(runner.rows, load_query(name), params)
+            for name in ("client_history", "client_baseline", "geo_jumps", "client_history")
+        ]
+        results = [future.result() for future in futures]
+    assert results[0] == results[3]
