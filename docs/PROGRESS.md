@@ -63,7 +63,7 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 
 ### Eval, Claude vs qwen3:8b (2026-12-17)
 
-Same 12 cases and tools. qwen3:8b runs through Ollama on the integrated GPU (Radeon 680M, ROCm, shared RAM) with context 8192, 4 CPU threads, `num_predict` 3072, 300 s without a streamed chunk, 600 s per request, 1200 s per case. Recordings: `agent/evals/runs/qwen3-8b.json` (thinking on), `agent/evals/runs/qwen3-8b-nothink.json` (`OLLAMA_THINK=false`). Table from `agent eval-compare`.
+Same 12 cases and tools. qwen3:8b runs through Ollama on the integrated GPU (Radeon 680M, ROCm, shared RAM) with context 8192, 4 CPU threads, `num_predict` 3072, 300 s without a streamed chunk, 600 s per request, 1200 s per case. Recordings: `agent/evals/runs/qwen3-8b.json` (thinking on), `agent/evals/runs/qwen3-8b-nothink.json` (`OLLAMA_THINK=false`). Condensed from the output of `agent eval-compare`.
 
 | metric | claude-opus-5-5 | qwen3-8b | qwen3-8b-nothink |
 |---|---|---|---|
@@ -130,7 +130,6 @@ Setup: `claude-opus-5-5`, effort `medium`, automatic prompt caching, default dat
 
 - Local model on an integrated GPU: `qwen3:8b` with an 8k context takes about 7 GB of shared RAM and writes about 3.5 tokens/s; flash attention is off because it crashes ROCm on gfx1035. A run with a 12k context exhausted the 15 GB machine (kernel OOM) on 2026-12-17, so the eval runs with one model loaded, 4 CPU threads, the infra trimmed to ClickHouse and Postgres, and a watchdog that stops Ollama below 1.2 GB of free memory.
 - The observability stack is a separate compose project and cannot run next to the local chat model on this machine.
-
 - Tool calls of one turn run one after another, not in parallel: `Registry` numbers refs in call order, and each query takes about 10 ms. The ClickHouse client itself runs without sessions and takes concurrent queries (the MCP server relies on it).
 - The case store is JSON files next to a SQLite checkpointer; case-api with Postgres replaces it in phase 6.
 - The MCP server takes any `client_id`: it is meant for an analyst's own MCP client and still runs as `agent_ro` under the quota. It is not exposed over the network.
