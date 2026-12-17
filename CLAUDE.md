@@ -7,7 +7,7 @@ Brief for AI assistants working in this repo. What the project is, architecture,
 - `cmd/<service>/` — `main.go` per Go service (`gateway`, `ingest`, `scoring`, `case-api`): config, wiring, run. Keep it thin.
 - `internal/<service>/` — business logic of each service (`caseapi`, `gateway`, `ingest`, `scoring`).
 - `internal/platform/` — shared building blocks: `health` (`/healthz`), `httpserver` (PORT config, graceful shutdown), `logging` (slog JSON).
-- `agent/` — Python AI agent (LangGraph + Claude Agent SDK) that investigates cases: `config.py` (settings from env), `ch.py` (ClickHouse as `agent_ro`), `llm/` (`LLMProvider` protocol, provider-neutral types, Anthropic provider, Ollama stub, `make_provider`).
+- `agent/` — Python AI agent (LangGraph + Claude Agent SDK) that investigates cases: `config.py` (settings from env), `ch.py` (ClickHouse as `agent_ro`), `llm/` (`LLMProvider` protocol, provider-neutral types, Anthropic and Ollama providers, `make_provider`), `tools/`, `loop.py`, `graph.py`, `rag/`, `evals/`, `observability/`.
 - `agent/queries/` — the agent's read-only SQL catalog, one query per file, future agent tools; rules and benchmark in its README.
 - `generator/` — Python generator of synthetic payments.
 - `api/` — API contracts.
