@@ -1,6 +1,8 @@
 import argparse
 import logging
+import signal
 import sys
+import threading
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from typing import Any, TextIO
@@ -26,6 +28,7 @@ from agent.rag.indexer import KNOWLEDGE_DIR, index_knowledge
 from agent.store import CaseAlreadyDecidedError, CaseNotFoundError
 from agent.tools.catalog import first_line
 from agent.tools.registry import ClickHouseRunner, describe_validation_error
+from agent.worker import Worker, make_consumer
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -72,6 +75,18 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     search = commands.add_parser("search", help="search the knowledge base like the agent does")
     search.add_argument("query")
     search.add_argument("--top-k", type=int, default=4)
+
+    worker = commands.add_parser(
+        "worker",
+        help="investigate cases on request from case-api (Kafka case-events) and add decided "
+        "cases to case memory; needs AGENT_CLIENT_SECRET",
+    )
+    worker.add_argument(
+        "--max-investigations",
+        type=int,
+        help="stop after this many investigations (default: AGENT_WORKER_MAX_INVESTIGATIONS); "
+        "each one costs LLM tokens",
+    )
 
     add_eval_commands(commands)
     return parser.parse_args(argv)
@@ -250,6 +265,37 @@ def cmd_eval_retrieval(knowledge: Knowledge, out: TextIO) -> int:
     return EXIT_OK
 
 
+def run_worker(settings: Settings, args: argparse.Namespace, out: TextIO) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    limit = (
+        args.max_investigations
+        if args.max_investigations is not None
+        else settings.agent_worker_max_investigations
+    )
+    try:
+        api_settings = Settings.model_validate({**settings.model_dump(), "case_store": "api"})
+    except ValidationError as err:
+        out.write(f"settings: {describe_validation_error(err)}\n")
+        return EXIT_USAGE
+    stop = threading.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.set())
+    consumer = make_consumer(api_settings.kafka_brokers, api_settings.agent_worker_group)
+    try:
+        with open_app(api_settings) as app:
+            worker = Worker(app.store, app.graph, app.checkpointer, app.knowledge.remember, limit)
+            out.write(
+                f"worker: {api_settings.case_api_url}, group {api_settings.agent_worker_group}, "
+                f"up to {limit} investigations\n"
+            )
+            out.flush()
+            worker.run(consumer, stop.is_set)
+            out.write(f"worker stopped after {worker.investigated} investigations\n")
+    finally:
+        consumer.close()
+    return EXIT_OK
+
+
 COMMANDS = {
     "cases": cmd_cases,
     "investigate": cmd_investigate,
@@ -283,6 +329,8 @@ def main(argv: Sequence[str] | None = None, out: TextIO = sys.stdout) -> int:
         except (EmbeddingError, psycopg.Error, OSError, ValueError) as err:
             out.write(f"knowledge base unavailable: {first_line(str(err))}\n")
             return EXIT_ERROR
+    if args.command == "worker":
+        return run_worker(settings, args, out)
     if args.command == "mcp":
         client = connect_clickhouse(settings)
         try:
