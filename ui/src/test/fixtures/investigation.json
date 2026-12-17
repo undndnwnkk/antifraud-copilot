@@ -1,0 +1,400 @@
+{
+ "case_id": "8cfb1806-3186-5fe9-99a9-c63d90b5cf5b",
+ "status": "completed",
+ "dossier": {
+  "recommendation": "likely_fraud",
+  "scenario": "ato",
+  "risk_score": 88,
+  "summary": "The alert payment 691d3077 is 5570060 kopecks at 23:06 UTC on 2026-11-15, at a crypto merchant (MCC 6051). It is the third of three approved payments to the same crypto merchant within 12 minutes (22:54\u201323:06). The three total 21082125 kopecks. All three came from a device first seen at 22:54, the time of the first of them. The client's 30-day norm is an average check of 386388 kopecks and a maximum of 1142648 kopecks, with 10 merchants and only RU. Each of the three payments is about 5\u20138 times the previous maximum. Earlier activity was small grocery purchases (MCC 5411) on another device. The bank's ATO typology lists these signals: a new device just before large payments, activity at night, crypto spending the client never used before, and several large payments in a short time. No incoming transfers were found, so money mule does not fit. There were no declines, so card testing does not fit. Still unknown: the client's local time zone, whether the client recognises the device and the crypto purchases, and the card limit. A scam where the client is persuaded to pay (social engineering) is a possible alternative. It cannot be ruled out without contacting the client, but the new device points to account takeover.",
+  "evidence": [
+   {
+    "ref": "E1",
+    "claim": "Three approved purchases at crypto merchant ab9099a4 (MCC 6051, RU) from device e7f1321d between 22:54 and 23:06: 9686133, 5825932 and 5570060 (alert) kopecks. Earlier payments were grocery (5411) on device 4cac895c, 194128 and 172532 kopecks.",
+    "payment_ids": [
+     "691d3077-0db9-38a2-da47-b178a09a8a71",
+     "93399a7f-d5e6-919d-fe77-56af8b929ae9",
+     "254648ec-3467-1eec-4a02-8e62f987d492"
+    ]
+   },
+   {
+    "ref": "E2",
+    "claim": "30-day norm: 2.18 payments per active day, average check 386388 kopecks, max 1142648 kopecks, 1 country. The alert payment is about 14.4 times the average check, and the first crypto payment (9686133) is about 8.5 times the previous maximum.",
+    "payment_ids": []
+   },
+   {
+    "ref": "E3",
+    "claim": "Device e7f1321d and merchant ab9099a4 were both first seen at 2026-11-15T22:54:00Z, at the first of the 3 payments.",
+    "payment_ids": []
+   },
+   {
+    "ref": "E5",
+    "claim": "Last 60 minutes: 3 payments, 0 declined, 21082125 kopecks approved, 1 merchant, 1 card.",
+    "payment_ids": []
+   },
+   {
+    "ref": "E4",
+    "claim": "No incoming transfer followed by outflow in the last 7 days, so the money mule pattern is not supported.",
+    "payment_ids": []
+   },
+   {
+    "ref": "E6",
+    "claim": "The ATO typology lists: a new device shortly before large payments, night activity, amounts far above the usual check, crypto (6051) merchants never used, and several large payments in a short time. All of these match here.",
+    "payment_ids": []
+   }
+  ],
+  "next_steps": [
+   "Contact the client through a verified channel to confirm whether they made the crypto purchases and recognise device e7f1321d.",
+   "Review login and session logs for device e7f1321d (time of enrolment, IP, any password or phone changes).",
+   "If the client confirms the purchases, ask whether a third party guided them (social engineering).",
+   "Check the card limit and any pending payments on card e19383a9 and the client's other card 290c9e51.",
+   "Follow the bank's ATO response policy if the client does not recognise the activity."
+  ]
+ },
+ "failure": null,
+ "model": "claude-opus-5-5",
+ "steps": 3,
+ "tool_calls": [
+  {
+   "kind": "tool_result",
+   "call_id": "toolu_01P6iNkZSRNXN1fFQ8xWkAUV",
+   "name": "client_history",
+   "is_error": false,
+   "ref": "E1",
+   "rows": 5,
+   "truncated": false,
+   "elapsed_ms": 50.35010100004911,
+   "error": null
+  },
+  {
+   "kind": "tool_result",
+   "call_id": "toolu_01Ame9VyXgUjew53pVaTYsWc",
+   "name": "client_baseline",
+   "is_error": false,
+   "ref": "E2",
+   "rows": 1,
+   "truncated": false,
+   "elapsed_ms": 11.467821999985972,
+   "error": null
+  },
+  {
+   "kind": "tool_result",
+   "call_id": "toolu_01GD2xEG4ZMPLibsN8agjErn",
+   "name": "new_entities",
+   "is_error": false,
+   "ref": "E3",
+   "rows": 2,
+   "truncated": false,
+   "elapsed_ms": 178.40914199996405,
+   "error": null
+  },
+  {
+   "kind": "tool_result",
+   "call_id": "toolu_01Lm3gK27XkuXmNkLrKtFyYk",
+   "name": "in_then_out",
+   "is_error": false,
+   "ref": "E4",
+   "rows": 0,
+   "truncated": false,
+   "elapsed_ms": 12.517906000084622,
+   "error": null
+  },
+  {
+   "kind": "tool_result",
+   "call_id": "toolu_01Xgv9i3hDBoEwNZeY5hs9HA",
+   "name": "velocity",
+   "is_error": false,
+   "ref": "E5",
+   "rows": 1,
+   "truncated": false,
+   "elapsed_ms": 7.815614999913123,
+   "error": null
+  },
+  {
+   "kind": "tool_result",
+   "call_id": "toolu_018EfvKm4vcG96Hp3VXJdqWp",
+   "name": "search_policies",
+   "is_error": false,
+   "ref": "E6",
+   "rows": 4,
+   "truncated": false,
+   "elapsed_ms": 5346.125132999987,
+   "error": null
+  },
+  {
+   "kind": "tool_result",
+   "call_id": "toolu_01DLhb8HEBfbhpftCDbEzaSZ",
+   "name": "submit_dossier",
+   "is_error": false,
+   "ref": null,
+   "rows": 0,
+   "truncated": false,
+   "elapsed_ms": 0.0,
+   "error": null
+  }
+ ],
+ "results": [
+  {
+   "ref": "E1",
+   "tool": "client_history",
+   "arguments": {
+    "at": "2026-11-15T23:06:00Z",
+    "days": 3
+   },
+   "columns": [
+    "id",
+    "ts",
+    "operation",
+    "status",
+    "amount_kopecks",
+    "currency",
+    "merchant_id",
+    "mcc",
+    "country",
+    "device_id",
+    "card_id",
+    "counterparty_id"
+   ],
+   "rows": [
+    [
+     "691d3077-0db9-38a2-da47-b178a09a8a71",
+     "2026-11-15T23:06:00Z",
+     "purchase",
+     "approved",
+     5570060,
+     "RUB",
+     "ab9099a4-35a2-40ae-5af3-05535ec42e08",
+     "6051",
+     "RU",
+     "e7f1321d-9976-df79-4418-a3152c02964b",
+     "e19383a9-0f5c-365a-27e8-3b871c7bf8eb",
+     null
+    ],
+    [
+     "93399a7f-d5e6-919d-fe77-56af8b929ae9",
+     "2026-11-15T23:01:00Z",
+     "purchase",
+     "approved",
+     5825932,
+     "RUB",
+     "ab9099a4-35a2-40ae-5af3-05535ec42e08",
+     "6051",
+     "RU",
+     "e7f1321d-9976-df79-4418-a3152c02964b",
+     "e19383a9-0f5c-365a-27e8-3b871c7bf8eb",
+     null
+    ],
+    [
+     "254648ec-3467-1eec-4a02-8e62f987d492",
+     "2026-11-15T22:54:00Z",
+     "purchase",
+     "approved",
+     9686133,
+     "RUB",
+     "ab9099a4-35a2-40ae-5af3-05535ec42e08",
+     "6051",
+     "RU",
+     "e7f1321d-9976-df79-4418-a3152c02964b",
+     "e19383a9-0f5c-365a-27e8-3b871c7bf8eb",
+     null
+    ],
+    [
+     "407faece-5d5c-5493-8a66-08f4402d65f3",
+     "2026-11-14T16:54:00Z",
+     "purchase",
+     "approved",
+     194128,
+     "RUB",
+     "bf7b539b-0f9a-ea4b-8acd-4e10bc594585",
+     "5411",
+     "RU",
+     "4cac895c-f2e2-503a-b2d5-15d18706f724",
+     "e19383a9-0f5c-365a-27e8-3b871c7bf8eb",
+     null
+    ],
+    [
+     "905fb781-e2de-7195-e174-c3530ea3d1a8",
+     "2026-11-14T05:53:00Z",
+     "purchase",
+     "approved",
+     172532,
+     "RUB",
+     "bf7b539b-0f9a-ea4b-8acd-4e10bc594585",
+     "5411",
+     "RU",
+     "4cac895c-f2e2-503a-b2d5-15d18706f724",
+     "290c9e51-80d7-f805-2c6f-c084c04a3f68",
+     null
+    ]
+   ],
+   "truncated": false,
+   "source": "client_data"
+  },
+  {
+   "ref": "E2",
+   "tool": "client_baseline",
+   "arguments": {
+    "at": "2026-11-15T23:06:00Z",
+    "days": 30
+   },
+   "columns": [
+    "active_days",
+    "payments_cnt",
+    "approved_payments_cnt",
+    "declined_payments_cnt",
+    "payments_per_active_day",
+    "avg_check_kopecks",
+    "max_check_kopecks",
+    "merchants",
+    "countries"
+   ],
+   "rows": [
+    [
+     11,
+     24,
+     22,
+     2,
+     2.18,
+     386388,
+     1142648,
+     10,
+     1
+    ]
+   ],
+   "truncated": false,
+   "source": "client_data"
+  },
+  {
+   "ref": "E3",
+   "tool": "new_entities",
+   "arguments": {
+    "at": "2026-11-15T23:06:00Z",
+    "days": 30,
+    "hours": 24
+   },
+   "columns": [
+    "kind",
+    "entity",
+    "first_seen",
+    "payments_cnt"
+   ],
+   "rows": [
+    [
+     "device",
+     "e7f1321d-9976-df79-4418-a3152c02964b",
+     "2026-11-15T22:54:00Z",
+     3
+    ],
+    [
+     "merchant",
+     "ab9099a4-35a2-40ae-5af3-05535ec42e08",
+     "2026-11-15T22:54:00Z",
+     3
+    ]
+   ],
+   "truncated": false,
+   "source": "client_data"
+  },
+  {
+   "ref": "E4",
+   "tool": "in_then_out",
+   "arguments": {
+    "at": "2026-11-15T23:06:00Z",
+    "days": 7,
+    "hours": 24
+   },
+   "columns": [
+    "in_payment_id",
+    "in_ts",
+    "in_kopecks",
+    "out_kopecks",
+    "out_cnt",
+    "last_out_ts"
+   ],
+   "rows": [],
+   "truncated": false,
+   "source": "client_data"
+  },
+  {
+   "ref": "E5",
+   "tool": "velocity",
+   "arguments": {
+    "at": "2026-11-15T23:06:00Z",
+    "minutes": 60
+   },
+   "columns": [
+    "payments_cnt",
+    "declined_cnt",
+    "sum_kopecks",
+    "approved_kopecks",
+    "merchants",
+    "cards",
+    "first_ts",
+    "last_ts"
+   ],
+   "rows": [
+    [
+     3,
+     0,
+     21082125,
+     21082125,
+     1,
+     1,
+     "2026-11-15T22:54:00Z",
+     "2026-11-15T23:06:00Z"
+    ]
+   ],
+   "truncated": false,
+   "source": "client_data"
+  },
+  {
+   "ref": "E6",
+   "tool": "search_policies",
+   "arguments": {
+    "query": "account takeover new device night large payments quasi-cash crypto MCC 6051",
+    "top_k": 4
+   },
+   "columns": [
+    "doc",
+    "section",
+    "score",
+    "content"
+   ],
+   "rows": [
+    [
+     "typology-account-takeover",
+     "Signals in payment data",
+     0.659,
+     "- A device the client has never used before, appearing shortly before the large payments.\n- Activity at night in the client's timezone, when the real client is usually asleep.\n- Amounts far above the client's usual check, often close to the card limit (half to almost the whole limit).\n- Transfers to new counterparties and payments at p2p transfer (MCC 4829) or crypto (6051) merchants the client never used.\n- Several large payments in a short time, sometimes from more than one card of the client.\n- Sometimes a new country, or a country change that is impossible to travel in the time between payments."
+    ],
+    [
+     "reference-merchant-categories",
+     "High-risk categories",
+     0.593,
+     "| MCC | category | why it matters |\n|---|---|---|\n| 5732 | electronics | large checks, easy to resell; target of ATO spending |\n| 5815 | subscriptions | small checks; used in card testing |\n| 5816 | digital goods and games | small checks, card-not-present; main card testing ground |\n| 6011 | ATM cash withdrawal | cash-out channel for money mules and ATO |\n| 4829 | p2p money transfer | fast exit of money in ATO and scams |\n| 6051 | crypto | cash-out channel, often abroad; money mules and scams |\n| 7995 | gambling | high-risk spending, sometimes laundering |"
+    ],
+    [
+     "typology-social-engineering",
+     "Signals in payment data",
+     0.589,
+     "- Large transfers or crypto purchases from the usual device and country, far above the usual check.\n- New counterparties or new merchant categories (p2p transfers, crypto), often several payments in a row as the scammer asks for \"one more\" transfer.\n- Payments made during a long session, sometimes after the client called the bank or tried to raise a limit.\n- Cash withdrawals of large round amounts, sometimes followed by deposits to crypto ATMs."
+    ],
+    [
+     "policy-account-takeover-response",
+     "When this applies",
+     0.589,
+     "The analyst rejects a case as account takeover (ATO): a fraudster controls the client's online banking or app and spends or transfers the client's money, typically from a new device, often at night, with amounts close to the card limit and transfers to p2p or crypto."
+    ]
+   ],
+   "truncated": false,
+   "source": "knowledge"
+  }
+ ],
+ "usage": {
+  "input_tokens": 8,
+  "output_tokens": 1607,
+  "cache_read_tokens": 9350,
+  "cache_write_tokens": 6814
+ },
+ "cost_nano_usd": 68112000,
+ "elapsed_ms": 21259.944546000042
+}

@@ -1,0 +1,42 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { Api, ApiError } from "./api";
+
+function respond(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+describe("Api", () => {
+  it("sends the bearer token and the filters", async () => {
+    const fetcher = vi.fn<typeof fetch>(() => Promise.resolve(respond(200, { cases: [], limit: 50, offset: 100 })));
+    const api = new Api("http://gateway/api", () => Promise.resolve("t0k"), fetcher);
+    await api.listCases({ status: "in_review", limit: 50, offset: 100 });
+    const [url, init] = fetcher.mock.calls[0] ?? [];
+    expect(url).toBe("http://gateway/api/cases?limit=50&offset=100&status=in_review");
+    expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer t0k");
+  });
+
+  it("posts a decision as JSON", async () => {
+    const fetcher = vi.fn<typeof fetch>(() => Promise.resolve(respond(200, {})));
+    const api = new Api("http://gateway/api", () => Promise.resolve("t"), fetcher);
+    await api.decide("abc", "reject", "client confirmed");
+    const [url, init] = fetcher.mock.calls[0] ?? [];
+    expect(url).toBe("http://gateway/api/cases/abc/decision");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toEqual({ action: "reject", comment: "client confirmed" });
+  });
+
+  it("turns error bodies into ApiError", async () => {
+    const fetcher = vi.fn<typeof fetch>(() =>
+      Promise.resolve(respond(409, { error: "decided", message: "case already decided" })),
+    );
+    const api = new Api("http://gateway/api", () => Promise.resolve("t"), fetcher);
+    await expect(api.decide("abc", "approve", "")).rejects.toEqual(new ApiError(409, "case already decided"));
+  });
+
+  it("reports an unreachable gateway", async () => {
+    const fetcher = vi.fn<typeof fetch>(() => Promise.reject(new TypeError("Failed to fetch")));
+    const api = new Api("http://gateway/api", () => Promise.resolve("t"), fetcher);
+    await expect(api.me()).rejects.toMatchObject({ status: 0 });
+  });
+});
