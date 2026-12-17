@@ -11,7 +11,7 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 | 2 | goose migrations, `client_daily` materialized view, read-only `agent_ro`, six agent SQL queries with benchmarks | #1 |
 | 3 | The agent: typed tools, tool loop with streaming, `Dossier`, LangGraph review graph with `interrupt`, case store stub, `agent_ro` quota, MCP server | #2 |
 | 4 | RAG: 14 policy and typology documents, `bge-m3` embeddings via Ollama, pgvector `knowledge` database, `search_policies`, `search_similar_cases`, case memory, retrieval eval | #3 |
-| 5 | Evals from ground truth, recording and replay, CI on a small set, Ollama provider, Prometheus/Grafana and Langfuse | in progress |
+| 5 | Evals from ground truth, recording and replay, CI on a small set, Ollama provider, Claude vs qwen3:8b, Prometheus/Grafana and Langfuse | #4 |
 
 ### Phase 3 in detail
 
@@ -40,7 +40,7 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 - [x] `agent eval-run` records every model response and tool result, saves each case as it finishes (`--resume`); `eval-replay` reruns a recording through the real loop without services and fails on changed tool arguments; `eval-compare` prints a table.
 - [x] CI (`.github/workflows/agent-eval.yml`) replays two fraud and two legit cases of the recorded Claude run; no API key, ClickHouse or Ollama.
 - [x] Prometheus metrics pushed to a Pushgateway and Langfuse traces, both off unless configured; `make obs-up` starts Prometheus, Pushgateway, Grafana with an agent dashboard and a self-hosted Langfuse v4. Checked live on 2026-12-17: a scripted investigation with real ClickHouse tools arrived in Pushgateway, Prometheus, a Grafana query and Langfuse (one agent observation with two generations and two tool observations, cost $0.006 per generation as computed from tokens).
-- [ ] qwen3:8b run on the same 12 cases, comparison table.
+- [x] qwen3:8b runs on the same 12 cases, with and without thinking, and a comparison table (below).
 
 ## Measurements
 
@@ -61,6 +61,27 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 | cost, whole run | $0.9764 |
 | replay of the recording, no services | 2.5 s, identical dossiers |
 
+### Eval, Claude vs qwen3:8b (2026-12-17)
+
+Same 12 cases and tools. qwen3:8b runs through Ollama on the integrated GPU (Radeon 680M, ROCm, shared RAM) with context 8192, 4 CPU threads, `num_predict` 3072, 300 s without a streamed chunk, 600 s per request, 1200 s per case. Recordings: `agent/evals/runs/qwen3-8b.json` (thinking on), `agent/evals/runs/qwen3-8b-nothink.json` (`OLLAMA_THINK=false`). Table from `agent eval-compare`.
+
+| metric | claude-opus-5-5 | qwen3-8b | qwen3-8b-nothink |
+|---|---|---|---|
+| completed with a dossier | 12 | 3 | 5 |
+| strict accuracy | 0.92 | 0.00 | 0.25 |
+| lenient accuracy | 1.00 | 0.17 | 0.33 |
+| fraud caught (likely_fraud) | 1.00 | 0.00 | 0.00 |
+| legit cleared (likely_legit) | 0.83 | 0.00 | 0.50 |
+| scenario accuracy | 1.00 | 0.17 | 0.17 |
+| evidence recall | 1.00 | 0.17 | 0.06 |
+| median tool calls | 6.0 | 6.5 | 6.0 |
+| median / max seconds | 18.4 / 31.5 | 809.2 / 1025.0 | 501.0 / 1237.0 |
+| input / output tokens | 218,608 / 23,443 | 69,555 / 17,017 | 246,130 / 9,327 |
+| cost | $0.9764 | electricity only | electricity only |
+
+- With thinking, 9 of 12 cases hit the 600 s request limit: the second turn carries about 6k tokens of tool results and the model then thinks for about 800 tokens at about 3.5 tokens/s.
+- Without thinking, 5 cases stopped with no streamed chunk for 300 s (prompt processing of the tool results) and 2 used up the 1200 s budget. Of the 5 dossiers, 4 are `likely_legit` (3 right, 1 an ATO episode); the fifth is `needs_review` / card_testing on a card testing episode. Only the ATO dossier cited any payment of the fraud episode (a third of them).
+- Conclusion: on this hardware an 8B local model is neither fast nor accurate enough to investigate; it stays an option for offline development of the loop, and the agent runs on Claude. A larger local model or a discrete GPU needs its own run.
 
 ### Knowledge search (2026-12-17)
 
@@ -102,7 +123,6 @@ Setup: `claude-opus-5-5`, effort `medium`, automatic prompt caching, default dat
 
 ## Left
 
-- Phase 5: finish the qwen3:8b eval run and the comparison, PR.
 - Phase 6: Go services ingest, scoring, case-api, gateway; generator to Kafka; the agent on the real case-api with Client Credentials.
 - Phases 7–9: analyst UI, DevOps (Docker, Helm, kind, Terraform, CI), final README.
 
