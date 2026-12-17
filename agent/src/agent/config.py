@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = Field(default=60, gt=0)
     llm_max_retries: int = Field(default=2, ge=0)
     llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    ollama_num_ctx: int = Field(default=16_384, ge=2048)
+    ollama_think: bool = True
     ch_connect_timeout_seconds: int = Field(default=5, gt=0)
     ch_send_receive_timeout_seconds: int = Field(default=10, gt=0)
     case_alerts_path: Path = REPO_ROOT / "generator" / "data" / "alerts.jsonl"

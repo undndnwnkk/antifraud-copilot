@@ -9,7 +9,8 @@ query catalog in `queries/` and only suggests a decision: a human analyst decide
 - `src/agent/ch.py`: ClickHouse client for `agent_ro`.
 - `src/agent/llm/base.py`: `LLMProvider` protocol and its own types (`Message`, `ToolSpec`,
   `ToolCall`, `Response`), so SDK types stay inside the providers.
-- `src/agent/llm/anthropic.py`: Claude via the Anthropic SDK; `llm/ollama.py` is a stub.
+- `src/agent/llm/anthropic.py`: Claude via the Anthropic SDK; `llm/ollama.py`: a local model through
+  Ollama's `/api/chat` with streaming and tool calling.
 - `src/agent/llm/factory.py`: `make_provider(settings)` picks the provider by `LLM_PROVIDER`.
 - `src/agent/tools/`: one tool per query in `queries/` (`catalog.py`), pydantic inputs and rows
   (`models.py`), `Registry` that runs them for one case (`registry.py`).
@@ -113,6 +114,12 @@ tool results. Settings come from the same `.env`. For Claude Code, in `.mcp.json
 ``` Needs `make up migrate
 gen` and `ANTHROPIC_API_KEY`.
 
+The Ollama provider talks to `/api/chat` with `stream: true`, tools in the function-calling format,
+`temperature: 0` and `num_ctx` from `OLLAMA_NUM_CTX` (Ollama's default of 4096 tokens is too small
+for an investigation). Ollama gives tool calls no ids, so the provider makes them; a failed tool
+result goes back prefixed with `ERROR: `, since Ollama has no `is_error`. Token counts come from
+`prompt_eval_count` and `eval_count`; local runs have no price, so their cost is unknown, not zero.
+
 The Anthropic provider sends requests with server-side refusal fallbacks
 (`fallbacks="default"`): if the model declines for policy reasons, the API reruns the request on a
 fallback model in the same call; a refusal that remains comes back as `stop_reason="refusal"`.
@@ -129,12 +136,14 @@ token `usage`. A failed tool result goes back with `is_error`.
 | `CH_URL` | yes | ClickHouse HTTP URL with the database, no password: `http://localhost:8123/antifraud` |
 | `CH_AGENT_USER` | yes | read-only ClickHouse user, `agent_ro` |
 | `CH_AGENT_PASSWORD` | yes | its password |
-| `LLM_PROVIDER` | yes | `anthropic` or `ollama` (not implemented yet) |
+| `LLM_PROVIDER` | yes | `anthropic` or `ollama` |
 | `LLM_MODEL` | yes | model id, e.g. `claude-opus-5-5` |
 | `ANTHROPIC_API_KEY` | with `anthropic` | API key |
 | `LLM_TIMEOUT_SECONDS` | no, 60 | timeout of one LLM request |
 | `LLM_MAX_RETRIES` | no, 2 | SDK retries; a step waits at most timeout × (retries + 1) |
 | `LLM_EFFORT` | no, `medium` | reasoning effort: `low`, `medium`, `high`, `xhigh`, `max` |
+| `OLLAMA_NUM_CTX` | no, 16384 | context window of the Ollama chat model |
+| `OLLAMA_THINK` | no, `true` | let the Ollama model think before answering (qwen3) |
 | `CH_CONNECT_TIMEOUT_SECONDS` | no, 5 | ClickHouse connect timeout |
 | `CH_SEND_RECEIVE_TIMEOUT_SECONDS` | no, 10 | ClickHouse read timeout; the server stops queries at 5 s |
 | `CASE_ALERTS_PATH` | no, `generator/data/alerts.jsonl` | alerts that become cases in the fixture store |

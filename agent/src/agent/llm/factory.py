@@ -1,5 +1,6 @@
 from typing import assert_never
 
+import httpx
 from anthropic import Anthropic
 
 from agent.config import Settings
@@ -20,6 +21,9 @@ def make_provider(settings: Settings) -> LLMProvider:
             )
             return AnthropicProvider(client, settings.llm_model, settings.llm_effort)
         case "ollama":
-            return OllamaProvider(settings.llm_model)
+            http = httpx.Client(base_url=settings.ollama_url, timeout=settings.llm_timeout_seconds)
+            return OllamaProvider(
+                http, settings.llm_model, settings.ollama_num_ctx, settings.ollama_think
+            )
         case _:
             assert_never(settings.llm_provider)
