@@ -21,7 +21,16 @@ from agent.evals.dataset import (
     write_eval_set,
 )
 from agent.evals.metrics import CaseScore, EvalReport
-from agent.evals.runner import load_run, replay_eval, run_eval, save_run
+from agent.evals.recording import CaseRecord
+from agent.evals.runner import (
+    append_partial,
+    load_partial,
+    load_run,
+    partial_path,
+    replay_eval,
+    run_eval,
+    save_run,
+)
 from agent.llm.factory import make_provider
 from agent.loop import Budget
 from agent.observability.setup import make_observability
@@ -30,7 +39,7 @@ from agent.rag.store import CaseHit, PolicyHit
 from agent.tools.base import Tool
 from agent.tools.catalog import CATALOG, BoundSqlTool
 from agent.tools.knowledge import SearchPoliciesTool
-from agent.tools.registry import ClickHouseRunner
+from agent.tools.registry import ClickHouseRunner, NoQueries
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -63,10 +72,14 @@ def add_eval_commands(commands: "argparse._SubParsersAction[argparse.ArgumentPar
     run.add_argument("--name")
     run.add_argument("--limit", type=int)
     run.add_argument("--case", type=UUID, action="append", dest="case_ids")
+    run.add_argument(
+        "--resume", action="store_true", help="keep cases recorded by an interrupted run"
+    )
 
     replay = commands.add_parser("eval-replay", help="replay a recorded run without any service")
     replay.add_argument("run", type=Path)
     replay.add_argument("--limit", type=int)
+    replay.add_argument("--case", type=UUID, action="append", dest="case_ids")
 
     compare = commands.add_parser("eval-compare", help="compare recorded runs as a table")
     compare.add_argument("runs", type=Path, nargs="+")
@@ -85,15 +98,10 @@ class _Unused:
         raise AssertionError("replay does not search")
 
 
-class _NoQueries:
-    def rows(self, sql: str, parameters: object) -> list[dict[str, object]]:
-        raise AssertionError("replay does not query")
-
-
 def tool_templates() -> list[Tool]:
     unused = _Unused()
     return [
-        *(BoundSqlTool(tool, _NoQueries()) for tool in CATALOG),
+        *(BoundSqlTool(tool, NoQueries()) for tool in CATALOG),
         SearchPoliciesTool(unused, unused),
     ]
 
@@ -112,15 +120,17 @@ def score_line(score: CaseScore) -> str:
     )
 
 
+def fmt(value: float | None, digits: int = 2) -> str:
+    return "-" if value is None else f"{value:.{digits}f}"
+
+
 def summary(report: EvalReport) -> str:
     cost = format_usd(report.total_cost_nano_usd) if report.total_cost_nano_usd is not None else "-"
-    scenario = f"{report.scenario_accuracy:.2f}" if report.scenario_accuracy is not None else "-"
-    evidence = f"{report.evidence_recall:.2f}" if report.evidence_recall is not None else "-"
     return (
         f"{report.model}: {report.cases} cases, {report.completed} completed, "
         f"strict {report.strict_accuracy:.2f}, lenient {report.lenient_accuracy:.2f}, "
-        f"fraud caught {report.fraud_caught:.2f}, legit cleared {report.legit_cleared:.2f}, "
-        f"scenario {scenario}, evidence recall {evidence}, "
+        f"fraud caught {fmt(report.fraud_caught)}, legit cleared {fmt(report.legit_cleared)}, "
+        f"scenario {fmt(report.scenario_accuracy)}, evidence recall {fmt(report.evidence_recall)}, "
         f"median {report.median_seconds:.1f} s, cost {cost}"
     )
 
@@ -135,6 +145,8 @@ def cmd_eval_build(args: argparse.Namespace, out: TextIO) -> int:
         password=owner_settings.clickhouse_password.get_secret_value(),
         database=owner_settings.clickhouse_db,
         autogenerate_session_id=False,
+        connect_timeout=5,
+        send_receive_timeout=60,
     )
     try:
         labels = load_labels(owner, owner_settings.clickhouse_truth_db)
@@ -158,21 +170,26 @@ def selected_cases(args: argparse.Namespace) -> list[EvalCase]:
 
 
 def cmd_eval_run(args: argparse.Namespace, out: TextIO) -> int:
-    settings = Settings().model_copy(
-        update={"llm_provider": args.provider, "llm_model": args.model}
-    )
+    settings = Settings(llm_provider=args.provider, llm_model=args.model)
     name = args.name or re.sub(r"[^a-z0-9.-]+", "-", args.model.lower())
     cases = selected_cases(args)
+    done = load_partial(name) if args.resume else []
+    if not args.resume:
+        partial_path(name).unlink(missing_ok=True)
+    elif done:
+        out.write(f"resuming: {len(done)} cases already recorded\n")
     client = connect_clickhouse(settings)
     knowledge = Knowledge(settings)
-    observability = make_observability(settings)
+    observability = make_observability(settings, mode=f"eval:{name}")
     try:
+        policies = next(tool for tool in knowledge.tools() if tool.name == "search_policies")
         tools: list[Tool] = [
             *(BoundSqlTool(tool, ClickHouseRunner(client)) for tool in CATALOG),
-            knowledge.tools()[0],
+            policies,
         ]
 
-        def progress(case: EvalCase, score: CaseScore) -> None:
+        def progress(case: EvalCase, record: CaseRecord, score: CaseScore) -> None:
+            append_partial(name, record)
             out.write(score_line(score) + "\n")
             out.flush()
 
@@ -186,24 +203,30 @@ def cmd_eval_run(args: argparse.Namespace, out: TextIO) -> int:
             settings.agent_max_tool_calls,
             progress,
             observability,
+            done,
         )
     finally:
         observability.close()
         knowledge.close()
         client.close()
     path = save_run(run)
+    partial_path(name).unlink(missing_ok=True)
     out.write(f"\n{summary(run.report)}\nrecorded -> {path}\n")
     return EXIT_OK
 
 
 def cmd_eval_replay(args: argparse.Namespace, out: TextIO) -> int:
     run = load_run(args.run)
+    pairs = list(zip(run.cases, run.records, strict=True))
+    if args.case_ids:
+        wanted = set(args.case_ids)
+        pairs = [pair for pair in pairs if pair[0].case.case_id in wanted]
     if args.limit:
-        run = run.model_copy(
-            update={"cases": run.cases[: args.limit], "records": run.records[: args.limit]}
-        )
-    settings_budget = Budget(max_steps=50, max_seconds=3600)
-    replayed = replay_eval(run, tool_templates(), settings_budget, max_calls=100)
+        pairs = pairs[: args.limit]
+    run = run.model_copy(
+        update={"cases": [case for case, _ in pairs], "records": [record for _, record in pairs]}
+    )
+    replayed = replay_eval(run, tool_templates())
     recorded = {score.case_id: score for score in run.report.scores}
     mismatches = 0
     for score in replayed.scores:
@@ -229,9 +252,6 @@ class Row(BaseModel):
 
 def cmd_eval_compare(args: argparse.Namespace, out: TextIO) -> int:
     reports = [load_run(path).report for path in args.runs]
-
-    def fmt(value: float | None, digits: int = 2) -> str:
-        return "-" if value is None else f"{value:.{digits}f}"
 
     rows = [
         Row(label="cases", values=[str(r.cases) for r in reports]),

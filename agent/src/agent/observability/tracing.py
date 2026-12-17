@@ -1,24 +1,52 @@
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from decimal import Decimal
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel
 
 from agent.case import Case
-from agent.llm.base import Completed, LLMProvider, Message, Response, StreamEvent, ToolSpec
+from agent.llm.base import (
+    Completed,
+    LLMError,
+    LLMProvider,
+    Message,
+    Response,
+    StreamEvent,
+    ToolSpec,
+)
 from agent.loop import Investigation
 from agent.pricing import NANO_USD_PER_USD, cost_nano_usd
 from agent.tools.base import Tool, ToolData, ToolError
 from agent.tools.models import CaseScope
 
+type ObservationType = Literal["agent", "generation", "tool"]
+type Level = Literal["DEFAULT", "WARNING", "ERROR"]
+
 
 class Observation(Protocol):
-    def update(self, **fields: Any) -> Any: ...
+    def update(
+        self,
+        *,
+        output: Any = None,
+        metadata: Any = None,
+        level: Level | None = None,
+        status_message: str | None = None,
+        model: str | None = None,
+        usage_details: dict[str, int] | None = None,
+        cost_details: dict[str, float] | None = None,
+    ) -> object: ...
 
 
 class TraceClient(Protocol):
-    def start_as_current_observation(self, **fields: Any) -> Any: ...
+    def start_as_current_observation(
+        self,
+        *,
+        name: str,
+        as_type: ObservationType,
+        input: Any = None,
+        metadata: Any = None,
+    ) -> AbstractContextManager[Observation]: ...
 
     def flush(self) -> None: ...
 
@@ -43,7 +71,7 @@ class TracedProvider:
         for event in self.stream(system, messages, tools):
             if isinstance(event, Completed):
                 return event.response
-        raise RuntimeError("provider stream ended without a response")
+        raise LLMError("provider stream ended without a response")
 
     def stream(
         self, system: str, messages: list[Message], tools: list[ToolSpec]
@@ -53,30 +81,28 @@ class TracedProvider:
         ) as generation:
             for event in self._inner.stream(system, messages, tools):
                 if isinstance(event, Completed):
-                    generation.update(**generation_fields(event.response))
+                    record_generation(generation, event.response)
                 yield event
 
 
-def generation_fields(response: Response) -> dict[str, Any]:
+def record_generation(generation: Observation, response: Response) -> None:
     usage = response.usage
-    fields: dict[str, Any] = {
-        "model": response.model,
-        "output": {
+    cost = cost_nano_usd(response.model, usage)
+    generation.update(
+        model=response.model,
+        output={
             "text": response.text,
             "tool_calls": [call.model_dump() for call in response.tool_calls],
             "stop_reason": response.stop_reason,
         },
-        "usage_details": {
+        usage_details={
             "input": usage.input_tokens,
             "output": usage.output_tokens,
             "cache_read_input_tokens": usage.cache_read_tokens,
             "cache_creation_input_tokens": usage.cache_write_tokens,
         },
-    }
-    cost = cost_nano_usd(response.model, usage)
-    if cost is not None:
-        fields["cost_details"] = {"total": usd(cost)}
-    return fields
+        cost_details=None if cost is None else {"total": usd(cost)},
+    )
 
 
 class TracedTool:
@@ -113,8 +139,9 @@ class TracedTool:
 
 
 class Tracing:
-    def __init__(self, client: TraceClient) -> None:
+    def __init__(self, client: TraceClient, mode: str = "live") -> None:
         self._client = client
+        self._mode = mode
 
     def provider(self, inner: LLMProvider) -> LLMProvider:
         return TracedProvider(inner, self._client)
@@ -128,7 +155,7 @@ class Tracing:
             name="investigation",
             as_type="agent",
             input=case.model_dump(mode="json"),
-            metadata={"case_id": str(case.case_id), "rule": case.rule.value},
+            metadata={"case_id": str(case.case_id), "rule": case.rule.value, "mode": self._mode},
         ) as span:
             yield span
 

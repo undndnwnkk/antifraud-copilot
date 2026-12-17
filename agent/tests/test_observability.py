@@ -145,7 +145,7 @@ def test_tracing_nests_llm_and_tool_observations_under_the_investigation() -> No
 
 
 def test_metrics_count_investigations_tokens_and_tools() -> None:
-    metrics = AgentMetrics()
+    metrics = AgentMetrics(frozenset({"velocity"}))
     result = run_with(Observability())
     metrics.observe(result)
     value = metrics.registry.get_sample_value
@@ -169,3 +169,11 @@ def test_metrics_count_investigations_tokens_and_tools() -> None:
 def test_push_failure_is_logged_not_raised() -> None:
     metrics = AgentMetrics()
     metrics.push("http://127.0.0.1:9")
+
+
+def test_tool_names_outside_the_catalog_share_one_label() -> None:
+    metrics = AgentMetrics(frozenset({"client_history"}))
+    metrics.observe(run_with(Observability()))
+    value = metrics.registry.get_sample_value
+    assert value("agent_tool_calls_total", {"tool": "unknown", "outcome": "ok"}) == 1
+    assert value("agent_tool_calls_total", {"tool": "velocity", "outcome": "ok"}) is None

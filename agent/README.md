@@ -55,7 +55,8 @@ uv run --directory agent agent decide <case_id> reject --analyst alice --comment
 uv run --directory agent agent show <case_id>             # case, investigation and decision as JSON
 ```
 
-`approve` means the payment is legitimate, `reject` means fraud is confirmed.
+`approve` means the payment is legitimate, `reject` means fraud is confirmed. Needs `make up migrate gen`
+and `ANTHROPIC_API_KEY`.
 
 ## Knowledge base (RAG)
 
@@ -141,13 +142,16 @@ Both are off unless configured, and neither changes the loop: they wrap the prov
   `agent_investigation_steps`, `agent_llm_tokens_total`, `agent_llm_cost_nano_usd_total`,
   `agent_tool_calls_total`, `agent_tool_seconds`) and pushes them with a grouping key per process.
   A failed push is logged.
-- **Langfuse.** With `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` set, an investigation is a
+- **Langfuse.** With `AGENT_LANGFUSE_PUBLIC_KEY` and `AGENT_LANGFUSE_SECRET_KEY` set (the agent's
+  copy of the project keys, so that starting the stack does not switch tracing on), an investigation is a
   trace: an `agent` observation for the case and its dossier, a `generation` per model turn with
   tokens and cost, a `tool` observation per tool call.
 
 `make obs-up` starts Prometheus (:9090), Pushgateway (:9091), Grafana (:3001, dashboard "Antifraud
 agent") and a self-hosted Langfuse (:3000) with its own Postgres, ClickHouse, Redis and MinIO; the
-project and its keys come from `.env` at first start. It needs about 3 GB of RAM: do not run it at
+project and its keys come from `.env` at first start. Then uncomment `AGENT_LANGFUSE_*`,
+`LANGFUSE_HOST` and `PUSHGATEWAY_URL` in `.env`. Traces carry tool results, that is client payment
+data: point `LANGFUSE_HOST` only at a Langfuse you run yourself. Its memory limits add up to 4 GB: do not run it at
 the same time as a local chat model on a machine with 16 GB.
 
 ## Local models and memory
@@ -175,8 +179,7 @@ tool results. Settings come from the same `.env`. For Claude Code, in `.mcp.json
     "antifraud": {"command": "uv", "args": ["run", "--directory", "agent", "agent", "mcp"]}
   }
 }
-``` Needs `make up migrate
-gen` and `ANTHROPIC_API_KEY`.
+```
 
 The Ollama provider talks to `/api/chat` with `stream: true`, tools in the function-calling format,
 `temperature: 0` and `num_ctx` from `OLLAMA_NUM_CTX` (Ollama's default of 4096 tokens is too small

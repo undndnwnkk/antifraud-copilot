@@ -43,7 +43,7 @@ def label(payment: int, episode: int, client: int, minutes: int, scenario: str) 
         scenario=scenario,
         episode_id=UUID(int=episode),
         client_id=UUID(int=client),
-        ts=(T0 + timedelta(minutes=minutes)).replace(tzinfo=None),
+        ts=T0 + timedelta(minutes=minutes),
     )
 
 
@@ -201,7 +201,7 @@ def test_replay_reproduces_the_run_without_services() -> None:
         Runner(),
     )
     templates = [BoundSqlTool(tool, Runner()) for tool in CATALOG]
-    replayed = replay_eval(result, templates, Budget(), max_calls=10)
+    replayed = replay_eval(result, templates)
     assert [s.recommendation for s in replayed.scores] == ["likely_fraud", "likely_legit"]
     assert replayed.strict_accuracy == result.report.strict_accuracy
 
@@ -233,3 +233,62 @@ def test_records_round_trip_through_json() -> None:
     assert restored.report == result.report
     assert isinstance(restored.records[0], CaseRecord)
     assert restored.records[0].tools[0].data == result.records[0].tools[0].data
+
+
+def test_replay_detects_changed_tool_arguments() -> None:
+    result = run(
+        [
+            dossier("likely_fraud", "card_testing", 90, [101]),
+            dossier("likely_legit", "none", 10, []),
+        ],
+        Runner(),
+    )
+    first = result.records[0]
+    altered = first.tools[0].model_copy(update={"arguments": {"at": None, "minutes": 999}})
+    tampered = result.model_copy(
+        update={"records": [first.model_copy(update={"tools": [altered]}), *result.records[1:]]}
+    )
+    templates = [BoundSqlTool(tool, Runner()) for tool in CATALOG]
+    replayed = replay_eval(tampered, templates)
+    assert replayed.scores[0].status == "failed"
+    assert replayed.scores[1].status == "completed"
+
+
+def test_finished_cases_are_not_run_again() -> None:
+    first = run(
+        [
+            dossier("likely_fraud", "card_testing", 90, [101]),
+            dossier("likely_legit", "none", 10, []),
+        ],
+        Runner(),
+    )
+    runner = Runner()
+    tools = [BoundSqlTool(tool, runner) for tool in CATALOG]
+    seen: list[UUID] = []
+    resumed = run_eval(
+        "test",
+        "claude-opus-5-5",
+        [FRAUD_CASE, LEGIT_CASE],
+        Scripted([dossier("likely_legit", "none", 10, [])]),
+        tools,
+        Budget(),
+        max_calls=10,
+        on_case=lambda case, record, score: seen.append(case.case.case_id),
+        done=first.records[:1],
+    )
+    assert seen == [LEGIT_CASE.case.case_id]
+    assert runner.calls == 1
+    assert resumed.report.strict_accuracy == 1.0
+
+
+def test_an_empty_half_has_no_score() -> None:
+    result = run(
+        [
+            dossier("likely_fraud", "card_testing", 90, [101]),
+            dossier("likely_legit", "none", 10, []),
+        ],
+        Runner(),
+    )
+    only_fraud = build_report("m", result.report.scores[:1])
+    assert only_fraud.fraud_caught == 1.0
+    assert only_fraud.legit_cleared is None

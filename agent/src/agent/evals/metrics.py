@@ -39,8 +39,8 @@ class EvalReport(BaseModel):
     completed: int
     strict_accuracy: float
     lenient_accuracy: float
-    fraud_caught: float
-    legit_cleared: float
+    fraud_caught: float | None
+    legit_cleared: float | None
     scenario_accuracy: float | None
     evidence_recall: float | None
     median_seconds: float
@@ -108,9 +108,9 @@ def build_report(model: str, scores: list[CaseScore]) -> EvalReport:
         completed=sum(s.status == "completed" for s in scores),
         strict_accuracy=share([s.strict_ok for s in scores]),
         lenient_accuracy=share([s.lenient_ok for s in scores]),
-        fraud_caught=share([s.strict_ok for s in fraud]),
-        legit_cleared=share([s.strict_ok for s in legit]),
-        scenario_accuracy=mean_or_none([float(bool(s.scenario_ok)) for s in fraud]),
+        fraud_caught=share([s.strict_ok for s in fraud]) if fraud else None,
+        legit_cleared=share([s.strict_ok for s in legit]) if legit else None,
+        scenario_accuracy=mean_or_none([1.0 if s.scenario_ok else 0.0 for s in fraud]),
         evidence_recall=mean_or_none(
             [s.evidence_recall for s in fraud if s.evidence_recall is not None]
         ),

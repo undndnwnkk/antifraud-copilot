@@ -2,6 +2,9 @@
  "name": "claude-opus-5-5",
  "model": "claude-opus-5-5",
  "started_at": "2026-12-17T12:54:06.261080Z",
+ "max_steps": 12,
+ "max_seconds": 300.0,
+ "max_calls": 30,
  "cases": [
   {
    "case": {
@@ -461,6 +464,10 @@
    "tools": [
     {
      "name": "client_history",
+     "arguments": {
+      "at": null,
+      "days": 3
+     },
      "data": {
       "arguments": {
        "at": "2026-11-15T23:06:00Z",
@@ -566,6 +573,10 @@
     },
     {
      "name": "client_baseline",
+     "arguments": {
+      "at": null,
+      "days": 30
+     },
      "data": {
       "arguments": {
        "at": "2026-11-15T23:06:00Z",
@@ -603,6 +614,11 @@
     },
     {
      "name": "new_entities",
+     "arguments": {
+      "at": null,
+      "days": 30,
+      "hours": 24
+     },
      "data": {
       "arguments": {
        "at": "2026-11-15T23:06:00Z",
@@ -637,6 +653,11 @@
     },
     {
      "name": "in_then_out",
+     "arguments": {
+      "at": null,
+      "days": 7,
+      "hours": 24
+     },
      "data": {
       "arguments": {
        "at": "2026-11-15T23:06:00Z",
@@ -660,6 +681,10 @@
     },
     {
      "name": "velocity",
+     "arguments": {
+      "at": null,
+      "minutes": 60
+     },
      "data": {
       "arguments": {
        "at": "2026-11-15T23:06:00Z",
@@ -695,6 +720,10 @@
     },
     {
      "name": "search_policies",
+     "arguments": {
+      "query": "account takeover new device night large payments quasi-cash crypto MCC 6051",
+      "top_k": 4
+     },
      "data": {
       "arguments": {
        "query": "account takeover new device night large payments quasi-cash crypto MCC 6051",
@@ -1427,6 +1456,10 @@
    "tools": [
     {
      "name": "client_history",
+     "arguments": {
+      "at": null,
+      "days": 3
+     },
      "data": {
       "arguments": {
        "at": "2026-11-25T01:01:00Z",
@@ -1564,9 +1597,9 @@
       "payment_ids": [
        "2f3b7e90-acd6-b5ed-bb09-1157405c018c",
        "b2621529-5b23-efe2-6eae-17d44a65acab",
-       "fe4d24be-5091-1f5e-be13-685d17b8159a",
-       "b195e1be-1d44-2efa-9ced-25e79c54174e",
        "b8f45c67-cb93-c03e-e8c9-b87350b3072a",
+       "b195e1be-1d44-2efa-9ced-25e79c54174e",
+       "fe4d24be-5091-1f5e-be13-685d17b8159a",
        "982d8a33-43aa-830e-ad87-23dea8733f79",
        "5be662eb-0074-26c6-c7e1-423e5f5d306f",
        "c5ed4b79-c2a7-e73e-fc83-6d6c97437634"
@@ -1577,6 +1610,10 @@
     },
     {
      "name": "client_baseline",
+     "arguments": {
+      "at": null,
+      "days": 30
+     },
      "data": {
       "arguments": {
        "at": "2026-11-25T01:01:00Z",
@@ -1614,6 +1651,11 @@
     },
     {
      "name": "new_entities",
+     "arguments": {
+      "at": null,
+      "days": 30,
+      "hours": 24
+     },
      "data": {
       "arguments": {
        "at": "2026-11-25T01:01:00Z",
@@ -1660,6 +1702,10 @@
     },
     {
      "name": "geo_jumps",
+     "arguments": {
+      "at": null,
+      "days": 2
+     },
      "data": {
       "arguments": {
        "at": "2026-11-25T01:01:00Z",
@@ -1702,8 +1748,8 @@
       "truncated": false,
       "payment_ids": [
        "5be662eb-0074-26c6-c7e1-423e5f5d306f",
-       "b8f45c67-cb93-c03e-e8c9-b87350b3072a",
-       "b195e1be-1d44-2efa-9ced-25e79c54174e"
+       "b195e1be-1d44-2efa-9ced-25e79c54174e",
+       "b8f45c67-cb93-c03e-e8c9-b87350b3072a"
       ],
       "source": "client_data"
      },
@@ -1711,6 +1757,11 @@
     },
     {
      "name": "in_then_out",
+     "arguments": {
+      "at": null,
+      "days": 7,
+      "hours": 24
+     },
      "data": {
       "arguments": {
        "at": "2026-11-25T01:01:00Z",
@@ -1734,6 +1785,10 @@
     },
     {
      "name": "search_policies",
+     "arguments": {
+      "query": "account takeover new device new country night large quasi-cash payments risk score next steps",
+      "top_k": 4
+     },
      "data": {
       "arguments": {
        "query": "account takeover new device new country night large quasi-cash payments risk score next steps",
@@ -2522,6 +2577,10 @@
    "tools": [
     {
      "name": "client_history",
+     "arguments": {
+      "at": null,
+      "days": 3
+     },
      "data": {
       "arguments": {
        "at": "2026-11-28T03:05:55Z",
@@ -2938,8 +2997,8 @@
        "d3b87388-35ed-c6f0-25e3-9a78d115c47a",
        "a43cd6ba-6448-82f6-8e08-0dbf113bc957",
        "0532b69f-9d6c-5442-0425-070b0c034aa3",
-       "a922e655-f166-e85a-10c3-c923212e2642",
        "1d035826-f414-6b82-c16e-632452b5c31f",
+       "a922e655-f166-e85a-10c3-c923212e2642",
        "b6367cb2-9392-aeb3-a508-946e83b70674",
        "9712ffbe-c8e3-cf00-0967-80b21bd3c8a9",
        "c0bff860-63cb-a26e-f022-711305dfd62b",
@@ -2957,6 +3016,10 @@
     },
     {
      "name": "client_baseline",
+     "arguments": {
+      "at": null,
+      "days": 30
+     },
      "data": {
       "arguments": {
        "at": "2026-11-28T03:05:55Z",
@@ -2994,6 +3057,11 @@
     },
     {
      "name": "new_entities",
+     "arguments": {
+      "at": null,
+      "days": 30,
+      "hours": 24
+     },
      "data": {
       "arguments": {
        "at": "2026-11-28T03:05:55Z",
@@ -3040,6 +3108,10 @@
     },
     {
      "name": "search_policies",
+     "arguments": {
+      "query": "card testing burst of small declined payments followed by large purchase new device",
+      "top_k": 3
+     },
      "data": {
       "arguments": {
        "query": "card testing burst of small declined payments followed by large purchase new device",
@@ -4033,6 +4105,10 @@
    "tools": [
     {
      "name": "client_history",
+     "arguments": {
+      "at": null,
+      "days": 3
+     },
      "data": {
       "arguments": {
        "at": "2026-11-12T22:51:56Z",
@@ -4228,6 +4304,10 @@
     },
     {
      "name": "client_baseline",
+     "arguments": {
+      "at": null,
+      "days": 30
+     },
      "data": {
       "arguments": {
        "at": "2026-11-12T22:51:56Z",
@@ -4265,6 +4345,11 @@
     },
     {
      "name": "new_entities",
+     "arguments": {
+      "at": null,
+      "days": 30,
+      "hours": 24
+     },
      "data": {
       "arguments": {
        "at": "2026-11-12T22:51:56Z",
@@ -4323,6 +4408,10 @@
     },
     {
      "name": "velocity",
+     "arguments": {
+      "at": null,
+      "minutes": 10
+     },
      "data": {
       "arguments": {
        "at": "2026-11-12T22:51:56Z",
@@ -4358,6 +4447,11 @@
     },
     {
      "name": "in_then_out",
+     "arguments": {
+      "at": null,
+      "days": 7,
+      "hours": 24
+     },
      "data": {
       "arguments": {
        "at": "2026-11-12T22:51:56Z",
@@ -4410,6 +4504,10 @@
     },
     {
      "name": "search_policies",
+     "arguments": {
+      "query": "card testing small declined payments on new device followed by large purchase",
+      "top_k": 3
+     },
      "data": {
       "arguments": {
        "query": "card testing small declined payments on new device followed by large purchase",
@@ -5297,6 +5395,10 @@
    "tools": [
     {
      "name": "client_history",
+     "arguments": {
+      "at": null,
+      "days": 7
+     },
      "data": {
       "arguments": {
        "at": "2026-11-15T16:14:00Z",
@@ -5680,9 +5782,9 @@
        "cd2b7227-fd5d-a001-eda7-792ca6b99766",
        "25b86b7c-8394-e87c-6903-1cb1080fb642",
        "28b46be6-748b-abea-8514-620b42f900da",
-       "1f264782-a1ef-8745-623b-7bf6be689c0d",
-       "8912237f-b373-6adc-ae12-c6a93426b539",
        "a3c1a7e7-1955-ef41-65c7-6afe1799330b",
+       "8912237f-b373-6adc-ae12-c6a93426b539",
+       "1f264782-a1ef-8745-623b-7bf6be689c0d",
        "c90dab83-832a-cdea-4791-68cd26d82ec4",
        "9f307f39-2d67-71eb-791f-2166f33fb346",
        "02d20f78-5dde-c24a-7664-5cd4b500c4f9",
@@ -5702,6 +5804,10 @@
     },
     {
      "name": "client_baseline",
+     "arguments": {
+      "at": null,
+      "days": 30
+     },
      "data": {
       "arguments": {
        "at": "2026-11-15T16:14:00Z",
@@ -5739,6 +5845,11 @@
     },
     {
      "name": "new_entities",
+     "arguments": {
+      "at": null,
+      "days": 30,
+      "hours": 24
+     },
      "data": {
       "arguments": {
        "at": "2026-11-15T16:14:00Z",
@@ -5773,6 +5884,11 @@
     },
     {
      "name": "in_then_out",
+     "arguments": {
+      "at": null,
+      "days": 7,
+      "hours": 24
+     },
      "data": {
       "arguments": {
        "at": "2026-11-15T16:14:00Z",
@@ -5834,6 +5950,10 @@
     },
     {
      "name": "geo_jumps",
+     "arguments": {
+      "at": null,
+      "days": 7
+     },
      "data": {
       "arguments": {
        "at": "2026-11-15T16:14:00Z",
@@ -5885,6 +6005,10 @@
     },
     {
      "name": "search_policies",
+     "arguments": {
+      "query": "money mule incoming transfers cashed out quickly via quasi-cash crypto abroad and cash withdrawal",
+      "top_k": 4
+     },
      "data": {
       "arguments": {
        "query": "money mule incoming transfers cashed out quickly via quasi-cash crypto abroad and cash withdrawal",
@@ -6923,6 +7047,10 @@
    "tools": [
     {
      "name": "client_history",
+     "arguments": {
+      "at": null,
+      "days": 7
+     },
      "data": {
       "arguments": {
        "at": "2026-11-12T12:09:00Z",
@@ -7268,6 +7396,10 @@
     },
     {
      "name": "client_baseline",
+     "arguments": {
+      "at": null,
+      "days": 30
+     },
      "data": {
       "arguments": {
        "at": "2026-11-12T12:09:00Z",
@@ -7305,6 +7437,11 @@
     },
     {
      "name": "new_entities",
+     "arguments": {
+      "at": null,
+      "days": 30,
+      "hours": 24
+     },
      "data": {
       "arguments": {
        "at": "2026-11-12T12:09:00Z",
@@ -7351,6 +7488,11 @@
     },
     {
      "name": "in_then_out",
+     "arguments": {
+      "at": null,
+      "days": 7,
+      "hours": 24
+     },
      "data": {
       "arguments": {
        "at": "2026-11-12T12:09:00Z",
@@ -7421,6 +7563,10 @@
     },
     {
      "name": "search_policies",
+     "arguments": {
+      "query": "money mule incoming transfers sent out within hours crypto quasi-cash abroad risk score",
+      "top_k": 4
+     },
      "data": {
       "arguments": {
        "query": "money mule incoming transfers sent out within hours crypto quasi-cash abroad risk score",
@@ -8283,6 +8429,10 @@
    "tools": [
     {
      "name": "client_history",
+     "arguments": {
+      "at": null,
+      "days": 3
+     },
      "data": {
       "arguments": {
        "at": "2026-11-20T11:09:00Z",
@@ -8478,6 +8628,10 @@
     },
     {
      "name": "client_baseline",
+     "arguments": {
+      "at": null,
+      "days": 30
+     },
      "data": {
       "arguments": {
        "at": "2026-11-20T11:09:00Z",
@@ -8515,6 +8669,11 @@
     },
     {
      "name": "new_entities",
+     "arguments": {
+      "at": null,
+      "days": 30,
+      "hours": 24
+     },
      "data": {
       "arguments": {
        "at": "2026-11-20T11:09:00Z",
@@ -9146,6 +9305,10 @@
    "tools": [
     {
      "name": "client_history",
+     "arguments": {
+      "at": null,
+      "days": 3
+     },
      "data": {
       "arguments": {
        "at": "2026-11-11T01:13:00Z",
@@ -9431,6 +9594,10 @@
     },
     {
      "name": "client_baseline",
+     "arguments": {
+      "at": null,
+      "days": 30
+     },
      "data": {
       "arguments": {
        "at": "2026-11-11T01:13:00Z",
@@ -9468,6 +9635,11 @@
     },
     {
      "name": "new_entities",
+     "arguments": {
+      "at": null,
+      "days": 30,
+      "hours": 24
+     },
      "data": {
       "arguments": {
        "at": "2026-11-11T01:13:00Z",
@@ -9489,6 +9661,11 @@
     },
     {
      "name": "in_then_out",
+     "arguments": {
+      "at": null,
+      "days": 7,
+      "hours": 24
+     },
      "data": {
       "arguments": {
        "at": "2026-11-11T01:13:00Z",
@@ -9523,6 +9700,10 @@
     },
     {
      "name": "velocity",
+     "arguments": {
+      "at": null,
+      "minutes": 180
+     },
      "data": {
       "arguments": {
        "at": "2026-11-11T01:13:00Z",
@@ -9558,6 +9739,10 @@
     },
     {
      "name": "search_policies",
+     "arguments": {
+      "query": "amount spike at a known merchant on known device, false positive criteria",
+      "top_k": 3
+     },
      "data": {
       "arguments": {
        "query": "amount spike at a known merchant on known device, false positive criteria",
@@ -10382,6 +10567,10 @@
    "tools": [
     {
      "name": "client_history",
+     "arguments": {
+      "at": null,
+      "days": 3
+     },
      "data": {
       "arguments": {
        "at": "2026-11-24T18:07:00Z",
@@ -10442,6 +10631,10 @@
     },
     {
      "name": "client_baseline",
+     "arguments": {
+      "at": null,
+      "days": 30
+     },
      "data": {
       "arguments": {
        "at": "2026-11-24T18:07:00Z",
@@ -10479,6 +10672,11 @@
     },
     {
      "name": "new_entities",
+     "arguments": {
+      "at": null,
+      "days": 30,
+      "hours": 24
+     },
      "data": {
       "arguments": {
        "at": "2026-11-24T18:07:00Z",
@@ -10500,6 +10698,11 @@
     },
     {
      "name": "in_then_out",
+     "arguments": {
+      "at": null,
+      "days": 7,
+      "hours": 24
+     },
      "data": {
       "arguments": {
        "at": "2026-11-24T18:07:00Z",
@@ -10523,6 +10726,10 @@
     },
     {
      "name": "velocity",
+     "arguments": {
+      "at": null,
+      "minutes": 60
+     },
      "data": {
       "arguments": {
        "at": "2026-11-24T18:07:00Z",
@@ -11068,6 +11275,10 @@
    "tools": [
     {
      "name": "client_history",
+     "arguments": {
+      "at": null,
+      "days": 7
+     },
      "data": {
       "arguments": {
        "at": "2026-11-07T10:36:00Z",
@@ -11302,9 +11513,9 @@
       "truncated": false,
       "payment_ids": [
        "330a743b-a1ab-65a3-0ed1-ee005889d0bb",
+       "72706b21-5f61-0e93-82eb-afecdb3989e4",
        "e5397e36-ac5d-330d-651d-706c9e5643e2",
        "43294ffc-18ea-9a1e-c5e2-e9c756648a02",
-       "dafdb6f1-9e6f-8211-cd55-6a14a8cc3ed7",
        "5853e5bb-f34b-305d-2983-f33f7584584d",
        "e1473b15-0b84-953d-5bda-0a71f1862c89",
        "6379a634-fba7-6810-1498-b65ae8d566f5",
@@ -11314,7 +11525,7 @@
        "867dfb08-e5f8-87d2-fb7e-d695a857405c",
        "44babdd1-bd63-a98c-5151-d16511e7f746",
        "147ec609-3b14-a354-14ff-ec808729ba56",
-       "72706b21-5f61-0e93-82eb-afecdb3989e4",
+       "dafdb6f1-9e6f-8211-cd55-6a14a8cc3ed7",
        "fec7c449-7c5e-948a-d808-282b4be60628"
       ],
       "source": "client_data"
@@ -11323,6 +11534,10 @@
     },
     {
      "name": "client_baseline",
+     "arguments": {
+      "at": null,
+      "days": 30
+     },
      "data": {
       "arguments": {
        "at": "2026-11-07T10:36:00Z",
@@ -11360,6 +11575,11 @@
     },
     {
      "name": "new_entities",
+     "arguments": {
+      "at": null,
+      "days": 30,
+      "hours": 24
+     },
      "data": {
       "arguments": {
        "at": "2026-11-07T10:36:00Z",
@@ -11394,6 +11614,10 @@
     },
     {
      "name": "search_policies",
+     "arguments": {
+      "query": "single large payment above usual check, known device, domestic, no other signals",
+      "top_k": 3
+     },
      "data": {
       "arguments": {
        "query": "single large payment above usual check, known device, domestic, no other signals",
@@ -11433,6 +11657,10 @@
     },
     {
      "name": "velocity",
+     "arguments": {
+      "at": null,
+      "minutes": 240
+     },
      "data": {
       "arguments": {
        "at": "2026-11-07T10:36:00Z",
@@ -12225,6 +12453,10 @@
    "tools": [
     {
      "name": "client_history",
+     "arguments": {
+      "at": null,
+      "days": 3
+     },
      "data": {
       "arguments": {
        "at": "2026-11-08T09:33:00Z",
@@ -12300,6 +12532,10 @@
     },
     {
      "name": "client_baseline",
+     "arguments": {
+      "at": null,
+      "days": 30
+     },
      "data": {
       "arguments": {
        "at": "2026-11-08T09:33:00Z",
@@ -12337,6 +12573,11 @@
     },
     {
      "name": "new_entities",
+     "arguments": {
+      "at": null,
+      "days": 30,
+      "hours": 24
+     },
      "data": {
       "arguments": {
        "at": "2026-11-08T09:33:00Z",
@@ -12365,6 +12606,10 @@
     },
     {
      "name": "velocity",
+     "arguments": {
+      "at": null,
+      "minutes": 1440
+     },
      "data": {
       "arguments": {
        "at": "2026-11-08T09:33:00Z",
@@ -12400,6 +12645,11 @@
     },
     {
      "name": "in_then_out",
+     "arguments": {
+      "at": null,
+      "days": 7,
+      "hours": 24
+     },
      "data": {
       "arguments": {
        "at": "2026-11-08T09:33:00Z",
@@ -12423,6 +12673,10 @@
     },
     {
      "name": "search_policies",
+     "arguments": {
+      "query": "single large purchase above usual check, known device, no other signals",
+      "top_k": 3
+     },
      "data": {
       "arguments": {
        "query": "single large purchase above usual check, known device, no other signals",
@@ -13116,6 +13370,10 @@
    "tools": [
     {
      "name": "client_history",
+     "arguments": {
+      "at": null,
+      "days": 3
+     },
      "data": {
       "arguments": {
        "at": "2026-11-08T17:48:00Z",
@@ -13326,6 +13584,10 @@
     },
     {
      "name": "client_baseline",
+     "arguments": {
+      "at": null,
+      "days": 30
+     },
      "data": {
       "arguments": {
        "at": "2026-11-08T17:48:00Z",
@@ -13363,6 +13625,11 @@
     },
     {
      "name": "new_entities",
+     "arguments": {
+      "at": null,
+      "days": 30,
+      "hours": 24
+     },
      "data": {
       "arguments": {
        "at": "2026-11-08T17:48:00Z",
@@ -13384,6 +13651,11 @@
     },
     {
      "name": "in_then_out",
+     "arguments": {
+      "at": null,
+      "days": 7,
+      "hours": 24
+     },
      "data": {
       "arguments": {
        "at": "2026-11-08T17:48:00Z",
@@ -13427,6 +13699,10 @@
     },
     {
      "name": "client_history",
+     "arguments": {
+      "at": "2026-11-05T23:59:00Z",
+      "days": 30
+     },
      "data": {
       "arguments": {
        "at": "2026-11-05T23:59:00Z",
@@ -13719,8 +13995,8 @@
        "c31eb7e9-6f0f-8854-d51c-8192fc419935",
        "5305b61e-62ba-db41-1b4f-b85ef651d873",
        "8360308c-725a-8cb0-0bfe-73afab15e480",
-       "e50847d0-9fd5-d231-0769-a2c2f7b8226a",
        "96b1076c-47ca-0f16-ded7-19e4b8bd984f",
+       "e50847d0-9fd5-d231-0769-a2c2f7b8226a",
        "16357e79-85a9-7c60-82b9-56b6fbe83526",
        "35ea8ca2-aa41-fdfe-28ed-9f949cae0333",
        "00de336c-3450-732f-d907-294b528d1c3b",
@@ -13742,6 +14018,10 @@
     },
     {
      "name": "search_policies",
+     "arguments": {
+      "query": "quasi-cash crypto MCC 6051 repeated large purchases new account money mule",
+      "top_k": 4
+     },
      "data": {
       "arguments": {
        "query": "quasi-cash crypto MCC 6051 repeated large purchases new account money mule",

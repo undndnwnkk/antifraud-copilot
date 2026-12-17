@@ -13,9 +13,11 @@ PUSH_TIMEOUT_SECONDS = 3
 
 
 class AgentMetrics:
-    def __init__(self) -> None:
+    def __init__(self, known_tools: frozenset[str] = frozenset(), mode: str = "live") -> None:
         self.registry = CollectorRegistry()
         self.instance = uuid4().hex
+        self.mode = mode
+        self.known_tools = known_tools
         self.investigations = Counter(
             "agent_investigations_total",
             "Investigations by outcome and recommendation.",
@@ -83,8 +85,9 @@ class AgentMetrics:
         for call in investigation.tool_calls:
             if call.name == SUBMIT_DOSSIER:
                 continue
-            self.tool_calls.labels(call.name, "error" if call.is_error else "ok").inc()
-            self.tool_seconds.labels(call.name).observe(call.elapsed_ms / 1000)
+            tool = call.name if call.name in self.known_tools else "unknown"
+            self.tool_calls.labels(tool, "error" if call.is_error else "ok").inc()
+            self.tool_seconds.labels(tool).observe(call.elapsed_ms / 1000)
 
     def push(self, gateway: str) -> None:
         try:
@@ -92,7 +95,7 @@ class AgentMetrics:
                 gateway,
                 job=JOB,
                 registry=self.registry,
-                grouping_key={"instance": self.instance},
+                grouping_key={"instance": self.instance, "mode": self.mode},
                 timeout=PUSH_TIMEOUT_SECONDS,
             )
         except OSError as err:

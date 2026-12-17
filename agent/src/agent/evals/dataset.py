@@ -1,18 +1,20 @@
 import random
+import re
 from collections import defaultdict
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
 from clickhouse_connect.driver.client import Client
-from pydantic import BaseModel, ConfigDict, TypeAdapter
+from pydantic import AwareDatetime, BaseModel, ConfigDict, TypeAdapter
 
 from agent.case import Case
 from agent.store import FixtureCaseStore
+from agent.tools.models import as_utc
 
 EVALS_DIR = Path(__file__).resolve().parents[3] / "evals"
 CASES_PATH = EVALS_DIR / "cases.jsonl"
+IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 class EvalCase(BaseModel):
@@ -32,10 +34,12 @@ class LabelledPayment(BaseModel):
     scenario: str
     episode_id: UUID
     client_id: UUID
-    ts: datetime
+    ts: AwareDatetime
 
 
 def load_labels(owner: Client, truth_database: str) -> list[LabelledPayment]:
+    if not IDENTIFIER.fullmatch(truth_database):
+        raise ValueError(f"not a database name: {truth_database!r}")
     rows = owner.query(
         f"SELECT l.payment_id, l.scenario, l.case_id, l.client_id, p.ts "
         f"FROM {truth_database}.fraud_labels AS l "
@@ -47,7 +51,7 @@ def load_labels(owner: Client, truth_database: str) -> list[LabelledPayment]:
             scenario=row["scenario"],
             episode_id=row["case_id"],
             client_id=row["client_id"],
-            ts=row["ts"],
+            ts=as_utc(row["ts"]),
         )
         for row in rows
     ]
@@ -85,11 +89,7 @@ def build_eval_set(
         for episode_id in sorted(chosen, key=str):
             case = latest_alert[episode_id]
             visible = sorted(
-                (
-                    p.payment_id
-                    for p in episodes[episode_id]
-                    if p.ts <= case.alert_ts.astimezone(UTC).replace(tzinfo=None)
-                ),
+                (p.payment_id for p in episodes[episode_id] if p.ts <= case.alert_ts),
                 key=str,
             )
             selected.append(

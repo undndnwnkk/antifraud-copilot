@@ -2,7 +2,7 @@ from collections import defaultdict, deque
 from collections.abc import Iterator, Sequence
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, JsonValue
 
 from agent.llm.base import (
     Completed,
@@ -20,10 +20,15 @@ from agent.tools.base import Tool, ToolData, ToolError
 from agent.tools.models import CaseScope
 
 
+class ReplayMismatchError(Exception):
+    pass
+
+
 class RecordedTool(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     name: str
+    arguments: dict[str, JsonValue] | None = None
     data: ToolData | None = None
     error: str | None = None
 
@@ -74,12 +79,13 @@ class RecordingTool:
         return self._inner.input_model
 
     def run(self, scope: CaseScope, args: BaseModel) -> ToolData:
+        arguments = args.model_dump(mode="json")
         try:
             data = self._inner.run(scope, args)
         except ToolError as err:
-            self._log.append(RecordedTool(name=self.name, error=str(err)))
+            self._log.append(RecordedTool(name=self.name, arguments=arguments, error=str(err)))
             raise
-        self._log.append(RecordedTool(name=self.name, data=data))
+        self._log.append(RecordedTool(name=self.name, arguments=arguments, data=data))
         return data
 
 
@@ -122,8 +128,13 @@ class ReplayTool:
 
     def run(self, scope: CaseScope, args: BaseModel) -> ToolData:
         if not self._outputs:
-            raise ToolError(f"the recording has no more results for {self.name}")
+            raise ReplayMismatchError(f"the recording has no more results for {self.name}")
         output = self._outputs.popleft()
+        arguments = args.model_dump(mode="json")
+        if output.arguments is not None and output.arguments != arguments:
+            raise ReplayMismatchError(
+                f"{self.name} was called with {arguments}, recorded with {output.arguments}"
+            )
         if output.data is None:
             raise ToolError(output.error or f"{self.name} failed")
         return output.data

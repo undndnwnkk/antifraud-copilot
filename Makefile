@@ -173,7 +173,7 @@ $(ENV_FILE):
 up: $(ENV_FILE) ## Start infra (kafka, clickhouse, redis, postgres, keycloak) and wait until healthy
 	$(COMPOSE) up -d --wait
 
-obs-up: $(ENV_FILE) ## Start Prometheus, Pushgateway, Grafana (:3001) and Langfuse (:3000), about 3 GB of RAM
+obs-up: $(ENV_FILE) ## Start Prometheus, Pushgateway, Grafana (:3001) and Langfuse (:3000), memory limits add up to 4 GB
 	$(OBS_COMPOSE) up -d --wait
 
 obs-down: $(ENV_FILE) ## Stop the observability stack, keep its volumes

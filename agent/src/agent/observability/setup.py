@@ -1,4 +1,5 @@
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
 from typing import Any
 
 from langfuse import Langfuse
@@ -8,18 +9,31 @@ from agent.config import Settings
 from agent.llm.base import LLMProvider
 from agent.loop import Investigation
 from agent.observability.metrics import AgentMetrics
-from agent.observability.tracing import Tracing
+from agent.observability.tracing import Observation, ObservationType, Tracing
 from agent.tools.base import Tool
+from agent.tools.catalog import CATALOG
 
 type InvestigationRun = Callable[[LLMProvider, list[Tool]], Investigation]
 
 
 class LangfuseClient:
     def __init__(self, client: Langfuse) -> None:
-        self._client: Any = client
+        self._client = client
 
-    def start_as_current_observation(self, **fields: Any) -> Any:
-        return self._client.start_as_current_observation(**fields)
+    def start_as_current_observation(
+        self,
+        *,
+        name: str,
+        as_type: ObservationType,
+        input: Any = None,
+        metadata: Any = None,
+    ) -> AbstractContextManager[Observation]:
+        observation: AbstractContextManager[Observation] = (
+            self._client.start_as_current_observation(
+                name=name, as_type=as_type, input=input, metadata=metadata
+            )
+        )
+        return observation
 
     def flush(self) -> None:
         self._client.flush()
@@ -61,17 +75,23 @@ class Observability:
             self._tracing.flush()
 
 
-def make_observability(settings: Settings) -> Observability:
+KNOWN_TOOLS = frozenset(
+    {tool.name for tool in CATALOG} | {"search_policies", "search_similar_cases"}
+)
+
+
+def make_observability(settings: Settings, mode: str = "live") -> Observability:
     tracing = None
-    if settings.langfuse_public_key and settings.langfuse_secret_key:
+    if settings.agent_langfuse_public_key and settings.agent_langfuse_secret_key:
         tracing = Tracing(
             LangfuseClient(
                 Langfuse(
-                    public_key=settings.langfuse_public_key,
-                    secret_key=settings.langfuse_secret_key.get_secret_value(),
+                    public_key=settings.agent_langfuse_public_key,
+                    secret_key=settings.agent_langfuse_secret_key.get_secret_value(),
                     host=settings.langfuse_host,
                 )
-            )
+            ),
+            mode,
         )
-    metrics = AgentMetrics() if settings.pushgateway_url else None
+    metrics = AgentMetrics(KNOWN_TOOLS, mode) if settings.pushgateway_url else None
     return Observability(metrics, settings.pushgateway_url, tracing)

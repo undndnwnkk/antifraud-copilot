@@ -144,6 +144,12 @@ services:
     depends_on: *langfuse-depends
     environment:
       <<: *langfuse-env
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://$$(hostname):3030/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
 
   langfuse-postgres:
     image: postgres:17.9-alpine
@@ -194,7 +200,7 @@ services:
       resources:
         limits:
           memory: 128m
-    command: ["redis-server", "--requirepass", "${LANGFUSE_REDIS_PASSWORD:?set LANGFUSE_REDIS_PASSWORD in .env}", "--maxmemory-policy", "noeviction"]
+    command: ["redis-server", "--requirepass", "${LANGFUSE_REDIS_PASSWORD:?set LANGFUSE_REDIS_PASSWORD in .env}", "--maxmemory", "96mb", "--maxmemory-policy", "noeviction"]
     healthcheck:
       test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep PONG"]
       interval: 5s
@@ -204,7 +210,7 @@ services:
       REDIS_PASSWORD: ${LANGFUSE_REDIS_PASSWORD:?set LANGFUSE_REDIS_PASSWORD in .env}
 
   langfuse-minio:
-    image: cgr.dev/chainguard/minio:latest
+    image: cgr.dev/chainguard/minio@sha256:3614fc2e165a6ac257b6481a0ce244522e3caeff331dae97ce80620cf1720486
     container_name: langfuse-minio
     deploy:
       resources:
