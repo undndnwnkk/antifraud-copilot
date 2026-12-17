@@ -1,7 +1,6 @@
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
@@ -16,16 +15,12 @@ from agent.evals.recording import (
     replay_tools,
 )
 from agent.llm.base import LLMProvider
-from agent.loop import Budget, investigate
+from agent.loop import Budget, Investigation, investigate
+from agent.observability.setup import Observability
 from agent.tools.base import Tool
-from agent.tools.registry import Registry
+from agent.tools.registry import registry_for
 
 RUNS_DIR = EVALS_DIR / "runs"
-
-
-class NoQueries:
-    def rows(self, sql: str, parameters: Any) -> list[dict[str, Any]]:
-        raise AssertionError("eval tools are passed as extra tools")
 
 
 class EvalRun(BaseModel):
@@ -45,17 +40,19 @@ def run_case(
     tools: Sequence[Tool],
     budget: Budget,
     max_calls: int,
+    observability: Observability | None = None,
 ) -> CaseRecord:
     log: list[RecordedTool] = []
     recording = RecordingProvider(provider)
-    registry = Registry(
-        NoQueries(),
-        eval_case.case.scope(),
-        tools=(),
-        max_calls=max_calls,
-        extra_tools=[RecordingTool(tool, log) for tool in tools],
+    recorded_tools: list[Tool] = [RecordingTool(tool, log) for tool in tools]
+
+    def attempt(used_provider: LLMProvider, used_tools: list[Tool]) -> Investigation:
+        registry = registry_for(eval_case.case.scope(), used_tools, max_calls)
+        return investigate(eval_case.case, used_provider, registry, budget)
+
+    investigation = (observability or Observability()).run(
+        eval_case.case, recording, recorded_tools, attempt
     )
-    investigation = investigate(eval_case.case, recording, registry, budget)
     return CaseRecord(
         case_id=eval_case.case.case_id,
         responses=recording.responses,
@@ -73,12 +70,13 @@ def run_eval(
     budget: Budget,
     max_calls: int,
     on_case: Callable[[EvalCase, CaseScore], None] = lambda case, score: None,
+    observability: Observability | None = None,
 ) -> EvalRun:
     started = datetime.now(UTC)
     records: list[CaseRecord] = []
     scores: list[CaseScore] = []
     for eval_case in cases:
-        record = run_case(eval_case, provider, tools, budget, max_calls)
+        record = run_case(eval_case, provider, tools, budget, max_calls, observability)
         score = score_case(eval_case, record.investigation)
         records.append(record)
         scores.append(score)
@@ -98,13 +96,7 @@ def replay_eval(
 ) -> EvalReport:
     scores: list[CaseScore] = []
     for eval_case, record in zip(run.cases, run.records, strict=True):
-        registry = Registry(
-            NoQueries(),
-            eval_case.case.scope(),
-            tools=(),
-            max_calls=max_calls,
-            extra_tools=replay_tools(templates, record),
-        )
+        registry = registry_for(eval_case.case.scope(), replay_tools(templates, record), max_calls)
         investigation = investigate(
             eval_case.case, ReplayProvider(record.responses), registry, budget
         )

@@ -24,6 +24,7 @@ from agent.evals.metrics import CaseScore, EvalReport
 from agent.evals.runner import load_run, replay_eval, run_eval, save_run
 from agent.llm.factory import make_provider
 from agent.loop import Budget
+from agent.observability.setup import make_observability
 from agent.pricing import format_usd
 from agent.rag.store import CaseHit, PolicyHit
 from agent.tools.base import Tool
@@ -164,6 +165,7 @@ def cmd_eval_run(args: argparse.Namespace, out: TextIO) -> int:
     cases = selected_cases(args)
     client = connect_clickhouse(settings)
     knowledge = Knowledge(settings)
+    observability = make_observability(settings)
     try:
         tools: list[Tool] = [
             *(BoundSqlTool(tool, ClickHouseRunner(client)) for tool in CATALOG),
@@ -183,8 +185,10 @@ def cmd_eval_run(args: argparse.Namespace, out: TextIO) -> int:
             budget(settings),
             settings.agent_max_tool_calls,
             progress,
+            observability,
         )
     finally:
+        observability.close()
         knowledge.close()
         client.close()
     path = save_run(run)

@@ -18,6 +18,7 @@ from agent.graph import Investigator, ReviewState, build_graph, thread_config
 from agent.llm.base import LLMProvider
 from agent.llm.factory import make_provider
 from agent.loop import Budget, EventSink, Investigation, investigate
+from agent.observability.setup import Observability, make_observability
 from agent.rag.embeddings import OllamaEmbedder
 from agent.rag.indexer import case_memory, remember_case
 from agent.rag.store import (
@@ -29,8 +30,9 @@ from agent.rag.store import (
 )
 from agent.store import FixtureCaseStore
 from agent.tools.base import Tool
+from agent.tools.catalog import CATALOG, BoundSqlTool
 from agent.tools.knowledge import SearchPoliciesTool, SearchSimilarCasesTool
-from agent.tools.registry import ClickHouseRunner, Registry
+from agent.tools.registry import ClickHouseRunner, registry_for
 
 CHECKPOINTS_FILE = "checkpoints.sqlite"
 
@@ -182,18 +184,21 @@ def make_investigator(
     client: Client | Lazy[Client],
     provider: LLMProvider,
     extra_tools: Sequence[Tool] = (),
+    observability: Observability | None = None,
 ) -> Investigator:
+    observing = observability or Observability()
     budget = Budget(max_steps=settings.agent_max_steps, max_seconds=settings.agent_max_seconds)
 
     def run(case: Case, on_event: EventSink) -> Investigation:
         connected = client.get() if isinstance(client, Lazy) else client
-        registry = Registry(
-            ClickHouseRunner(connected),
-            case.scope(),
-            max_calls=settings.agent_max_tool_calls,
-            extra_tools=extra_tools,
-        )
-        return investigate(case, provider, registry, budget, on_event)
+        runner = ClickHouseRunner(connected)
+        tools: list[Tool] = [*(BoundSqlTool(tool, runner) for tool in CATALOG), *extra_tools]
+
+        def attempt(used_provider: LLMProvider, used_tools: list[Tool]) -> Investigation:
+            registry = registry_for(case.scope(), used_tools, settings.agent_max_tool_calls)
+            return investigate(case, used_provider, registry, budget, on_event)
+
+        return observing.run(case, provider, tools, attempt)
 
     return run
 
@@ -227,11 +232,15 @@ def open_app(settings: Settings) -> Iterator[App]:
             ) as conn,
         ):
             store = make_store(settings)
-            investigator = make_investigator(
-                settings, client, make_provider(settings), knowledge.tools()
-            )
-            graph = build_graph(store, investigator, SqliteSaver(conn), knowledge.remember)
-            yield App(settings=settings, store=store, graph=graph, knowledge=knowledge)
+            observability = make_observability(settings)
+            try:
+                investigator = make_investigator(
+                    settings, client, make_provider(settings), knowledge.tools(), observability
+                )
+                graph = build_graph(store, investigator, SqliteSaver(conn), knowledge.remember)
+                yield App(settings=settings, store=store, graph=graph, knowledge=knowledge)
+            finally:
+                observability.close()
     finally:
         client.close()
 

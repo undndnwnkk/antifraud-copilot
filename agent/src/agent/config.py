@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     embed_model: str = "bge-m3"
     embed_timeout_seconds: float = Field(default=30, gt=0)
     embed_query_timeout_seconds: float = Field(default=10, gt=0)
+    pushgateway_url: str | None = None
+    langfuse_host: str = "http://localhost:3000"
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: SecretStr | None = None
 
     @field_validator("ch_url", "knowledge_url")
     @classmethod
