@@ -17,6 +17,11 @@ query catalog in `queries/` and only suggests a decision: a human analyst decide
 - `src/agent/dossier.py`: `Dossier`, what the model submits at the end.
 - `src/agent/graph.py`: LangGraph graph `investigate → human_review → record_decision`.
 - `src/agent/store.py`: `CaseStore` and `FixtureCaseStore`, the case-api stub.
+- `src/agent/rag/`: knowledge base: Ollama embeddings (`embeddings.py`), Markdown chunking,
+  pgvector store, indexer and case memory (`indexer.py`), retrieval eval (`evaluation.py`).
+- `src/agent/tools/knowledge.py`: `search_policies` and `search_similar_cases`.
+- `knowledge/`: the policies and fraud typologies the agent searches; `evals/retrieval.jsonl`:
+  labelled queries for the retrieval eval.
 - `src/agent/cli.py`: the `agent` command; `app.py` wires settings, ClickHouse, the LLM and the graph.
 
 ## How an investigation works
@@ -50,6 +55,38 @@ uv run --directory agent agent show <case_id>             # case, investigation 
 ```
 
 `approve` means the payment is legitimate, `reject` means fraud is confirmed.
+
+## Knowledge base (RAG)
+
+The agent has two more tools next to the SQL ones:
+
+- `search_policies` searches `knowledge/*.md`: alert review, evidence standards, risk scoring, false
+  positives, response procedures, customer contact, typologies of card testing, account takeover,
+  money mules and social engineering, and references on merchant categories and device, location
+  and time signals.
+- `search_similar_cases` searches past cases an analyst has decided: the graph's last node,
+  `remember_case`, embeds the dossier summary, the rule, the scenario and the analyst's action into
+  `case_memory` after each decision. The current case is excluded. Only analyst decisions get there,
+  never fraud labels.
+
+Both embed the query with `bge-m3` through a local Ollama (`/api/embed`, 1024 dimensions, retries with
+backoff on connection errors and 5xx) and search pgvector in the `knowledge` database of the shared
+Postgres (cosine distance, HNSW index). The agent reads as `knowledge_ro`, which has `SELECT` only;
+indexing and case memory write as the owner `knowledge`. A failure of Ollama or Postgres is an error
+result for the model, not a crash; a failed case memory write is logged and does not undo the
+decision.
+
+Documents are split by `##` sections (long sections by paragraphs, up to 1,500 characters); each
+chunk is embedded with its document title and section. `agent index-knowledge` (or
+`make index-knowledge`) embeds only chunks whose text changed and deletes chunks of removed sections,
+so it is safe to rerun after editing a document.
+
+```bash
+ollama serve & ollama pull bge-m3
+make up migrate index-knowledge
+uv run --directory agent agent search "burst of small declined payments"
+uv run --directory agent agent eval-retrieval      # recall@k and MRR on evals/retrieval.jsonl
+```
 
 ## MCP server
 
@@ -96,6 +133,12 @@ token `usage`. A failed tool result goes back with `is_error`.
 | `AGENT_MAX_STEPS` | no, 12 | model turns per investigation |
 | `AGENT_MAX_TOOL_CALLS` | no, 30 | tool calls per investigation |
 | `AGENT_MAX_SECONDS` | no, 300 | wall time per investigation |
+| `KNOWLEDGE_URL` | no, `postgresql://localhost:5433/knowledge` | knowledge database, no user or password |
+| `KNOWLEDGE_DB_USER` / `KNOWLEDGE_DB_PASSWORD` | password yes | owner: indexing and case memory |
+| `KNOWLEDGE_RO_USER` / `KNOWLEDGE_RO_PASSWORD` | password yes | read-only user for the agent's searches |
+| `OLLAMA_URL` | no, `http://localhost:11434` | Ollama for embeddings |
+| `EMBED_MODEL` | no, `bge-m3` | embedding model, 1024 dimensions |
+| `EMBED_TIMEOUT_SECONDS` | no, 30 | timeout of one embedding request |
 
 Secrets have no defaults, and empty values count as unset. `repr(settings)` masks them.
 

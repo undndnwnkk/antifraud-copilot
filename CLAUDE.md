@@ -14,6 +14,8 @@ Brief for AI assistants working in this repo. What the project is, architecture,
 - `deploy/compose/` — local infra (docker compose) and Postgres init scripts.
 - `deploy/clickhouse/users.d/` — ClickHouse users from config: `agent.xml` defines the agent's read-only `agent_ro`.
 - `migrations/clickhouse/` — goose SQL migrations for ClickHouse (`make migrate-*`).
+- `migrations/knowledge/` — goose SQL migrations for the agent's pgvector `knowledge` database (`make migrate-knowledge*`).
+- `agent/knowledge/` — Markdown policies and fraud typologies the agent searches (RAG); `agent/evals/` — labelled eval sets.
 - `scripts/` — dev scripts (`smoke.sh`).
 - `docs/` — design notes.
 - `bin/`, `.tools/` — build output and pinned tools, gitignored.
@@ -34,7 +36,9 @@ make py-fmt                # Python: ruff --fix + ruff format
 make py-test-integration   # Python tests marked integration, needs make up, make migrate and make gen
 make py-test-llm           # agent end to end against the real LLM, costs money; needs ANTHROPIC_API_KEY too
 make gen                   # generate payments into ClickHouse, needs make up; GEN_ARGS="--seed 7 --dry-run"
-make migrate               # apply pending ClickHouse migrations, needs make up; make migrate-status / migrate-down
+make migrate               # apply pending ClickHouse and knowledge migrations, needs make up; make migrate-status / migrate-down (ClickHouse), migrate-knowledge-status / migrate-knowledge-down
+make knowledge-db          # create the knowledge database and roles in an existing Postgres volume (safe to rerun)
+make index-knowledge       # embed agent/knowledge/*.md into pgvector; needs ollama serve and ollama pull bge-m3
 make migrate-create NAME=add_merchants   # new goose SQL migration in migrations/clickhouse/
 ```
 
@@ -67,6 +71,12 @@ make migrate-create NAME=add_merchants   # new goose SQL migration in migrations
 - **Agent queries** live in `agent/queries/*.sql`, one query per file, each an agent tool (`agent/src/agent/tools/catalog.py`): ClickHouse parameters `{name:Type}` only, a `client_id` filter, a fixed `LIMIT`, no database prefix. Rules and timings: `agent/queries/README.md`; tests: `agent/tests/test_agent_queries.py`.
 - **Benchmarks:** `docs/benchmarks.md`.
 
+## Knowledge base (pgvector)
+
+- **Database.** `knowledge` in the shared Postgres (image `pgvector/pgvector`), separate from `cases` (case-api) and `keycloak`. Owner `KNOWLEDGE_DB_USER` indexes and writes case memory; the agent searches as `KNOWLEDGE_RO_USER` with `SELECT` only. Created by `deploy/compose/postgres/init/02-create-knowledge-db.sh` on an empty volume, or by `make knowledge-db` on an existing one. Schema only in `migrations/knowledge/` (`-- +goose ENVSUB ON` for the read-only role's grants).
+- **Embeddings.** `bge-m3` through a local Ollama, 1024 dimensions; the column is `vector(1024)`, so changing the model means a new migration and a full reindex. Integration tests need Ollama running with the model pulled.
+- **Case memory** holds only analyst-decided cases (dossier summary + decision). Never put `antifraud_truth` labels there: evals would leak answers into the agent's context.
+
 ## Never
 
 - Commit `.env`. New settings go to `.env.example` with a safe default, and are read from env in code.
@@ -74,6 +84,7 @@ make migrate-create NAME=add_merchants   # new goose SQL migration in migrations
 - Give the agent write access to ClickHouse: its tools are read-only SQL.
 - Build agent SQL from strings: queries live in `agent/queries/*.sql` with ClickHouse parameters `{name:Type}`, filter by `client_id`, and end in a `LIMIT`.
 - Give the agent access to the `antifraud_truth` database: fraud labels live there for evals only; grant it `antifraud` alone.
+- Let the agent write to the knowledge base during an investigation: it searches as the read-only role; only indexing and the post-decision `remember_case` step write.
 - Let code approve or reject a case. Only a human analyst decides; the agent and scoring only suggest.
 
 ## Gotchas
