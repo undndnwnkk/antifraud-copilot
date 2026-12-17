@@ -1,3 +1,4 @@
+import itertools
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -204,14 +205,53 @@ def test_step_budget() -> None:
     assert len(result.results) == 3
 
 
-def test_time_budget() -> None:
-    ticks = iter([0.0, 0.0, 400.0, 400.0])
-    provider = ScriptedProvider(tool_turn(("velocity", {})))
+def test_time_budget_stops_between_tool_calls() -> None:
+    ticks = itertools.chain([0.0, 0.0], itertools.repeat(400.0))
+    runner = FakeRunner()
+    provider = ScriptedProvider(tool_turn(("velocity", {}), ("velocity", {})))
     result = investigate(
-        CASE, provider, registry(), Budget(max_seconds=300), clock=lambda: next(ticks)
+        CASE,
+        provider,
+        Registry(runner, CASE.scope()),
+        Budget(max_seconds=300),
+        clock=lambda: next(ticks),
     )
     assert result.failure == "time budget of 300 s is used up"
     assert result.steps == 1
+    assert runner.calls == 0
+    assert all(
+        call.error == "skipped: time budget of 300 s is used up" for call in result.tool_calls
+    )
+
+
+def test_calls_after_an_accepted_dossier_are_skipped() -> None:
+    runner = FakeRunner()
+    provider = ScriptedProvider(
+        tool_turn(("velocity", {})),
+        tool_turn((SUBMIT_DOSSIER, DOSSIER), ("velocity", {})),
+    )
+    result = investigate(CASE, provider, Registry(runner, CASE.scope()))
+    assert result.status == "completed"
+    assert runner.calls == 1
+    assert result.tool_calls[-1].error == "skipped: the dossier is already accepted"
+
+
+def test_empty_reply_is_not_sent_back() -> None:
+    empty = Response(stop_reason="end_turn", usage=USAGE)
+    provider = ScriptedProvider(
+        tool_turn(("velocity", {})), empty, tool_turn((SUBMIT_DOSSIER, DOSSIER))
+    )
+    result = investigate(CASE, provider, registry())
+    assert result.status == "completed"
+    assert [m.role for m in provider.requests[2]] == ["user", "assistant", "tool", "user"]
+
+
+def test_cost_is_summed_per_model_and_unknown_when_a_price_is_missing() -> None:
+    unknown = tool_turn(("velocity", {})).model_copy(update={"model": "local-model"})
+    provider = ScriptedProvider(unknown, tool_turn((SUBMIT_DOSSIER, DOSSIER)))
+    result = investigate(CASE, provider, registry())
+    assert result.status == "completed"
+    assert result.cost_nano_usd is None
 
 
 def test_llm_error_fails_the_investigation() -> None:

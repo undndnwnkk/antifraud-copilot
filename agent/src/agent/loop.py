@@ -98,12 +98,20 @@ class _Run:
         self.steps = 0
         self.calls: list[ToolFinished] = []
         self.dossier: Dossier | None = None
+        self.cost: int | None = 0
+
+    def out_of_time(self) -> bool:
+        return self.clock() - self.started > self.budget.max_seconds
+
+    def add_cost(self, response: Response) -> None:
+        cost = cost_nano_usd(response.model, response.usage)
+        self.cost = None if cost is None or self.cost is None else self.cost + cost
 
     def run(self) -> Investigation:
         nudged = False
         while self.steps < self.budget.max_steps:
-            if self.clock() - self.started > self.budget.max_seconds:
-                return self.finish(f"time budget of {self.budget.max_seconds:g} s is used up")
+            if self.out_of_time():
+                return self.finish(self.time_failure())
             self.steps += 1
             self.on_event(StepStarted(step=self.steps))
             try:
@@ -112,14 +120,16 @@ class _Run:
                 return self.finish(str(err))
             self.usage += response.usage
             self.model = response.model or self.model
-            self.messages.append(
-                Message(
-                    role="assistant",
-                    text=response.text or "",
-                    tool_calls=response.tool_calls,
-                    provider_state=response.provider_state,
+            self.add_cost(response)
+            if response.text or response.tool_calls or response.provider_state:
+                self.messages.append(
+                    Message(
+                        role="assistant",
+                        text=response.text or "",
+                        tool_calls=response.tool_calls,
+                        provider_state=response.provider_state,
+                    )
                 )
-            )
             if response.stop_reason == "refusal":
                 return self.finish("the model refused to continue")
             if response.stop_reason == "max_tokens":
@@ -134,6 +144,8 @@ class _Run:
                 self.handle(call)
             if self.dossier is not None:
                 return self.finish(None)
+            if self.out_of_time():
+                return self.finish(self.time_failure())
         return self.finish(f"step budget of {self.budget.max_steps} is used up")
 
     def ask(self) -> Response:
@@ -143,8 +155,28 @@ class _Run:
             self.on_event(event)
         raise LLMError("the provider stream ended without a response")
 
+    def time_failure(self) -> str:
+        return f"time budget of {self.budget.max_seconds:g} s is used up"
+
     def handle(self, call: ToolCall) -> None:
-        if call.name == SUBMIT_DOSSIER:
+        skipped = None
+        if self.dossier is not None:
+            skipped = "skipped: the dossier is already accepted"
+        elif call.name != SUBMIT_DOSSIER and self.out_of_time():
+            skipped = f"skipped: {self.time_failure()}"
+        if skipped is not None:
+            finished = ToolFinished(
+                call_id=call.id,
+                name=call.name,
+                is_error=True,
+                ref=None,
+                rows=0,
+                truncated=False,
+                elapsed_ms=0,
+                error=skipped,
+            )
+            is_error, text = True, skipped
+        elif call.name == SUBMIT_DOSSIER:
             is_error, text = self.submit(call.arguments)
             finished = ToolFinished(
                 call_id=call.id,
@@ -201,7 +233,7 @@ class _Run:
             tool_calls=self.calls,
             results=list(self.registry.results.values()),
             usage=self.usage,
-            cost_nano_usd=cost_nano_usd(self.model, self.usage),
+            cost_nano_usd=self.cost,
             elapsed_ms=(self.clock() - self.started) * 1000,
         )
 
