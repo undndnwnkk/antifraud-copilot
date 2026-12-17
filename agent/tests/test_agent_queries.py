@@ -7,6 +7,7 @@ from uuid import UUID
 
 import pytest
 from clickhouse_connect.driver.client import Client
+from clickhouse_connect.driver.exceptions import DatabaseError
 
 from agent.llm.base import ToolCall
 from agent.tools.models import CaseScope
@@ -277,3 +278,35 @@ def test_registry_in_then_out_cites_money_mule_payments(
         outcome = registry_for(agent, episode).execute(tool_call("in_then_out", days=2, hours=24))
         assert outcome.result is not None, outcome.text
         assert episode.payment_ids & outcome.result.payment_ids, episode.case_id
+
+
+@integration
+def test_agent_ro_runs_under_its_own_quota(agent: Client) -> None:
+    rows = agent.query(
+        "SELECT duration, max_queries, max_errors, max_result_rows, max_read_rows, "
+        "max_execution_time FROM system.quota_usage WHERE quota_name = 'agent_quota' "
+        "ORDER BY duration"
+    ).result_rows
+    assert [row[0] for row in rows] == [60, 3600]
+    for row in rows:
+        assert all(limit is not None and limit > 0 for limit in row[1:]), row
+
+
+@integration
+def test_agent_ro_cannot_write(agent: Client) -> None:
+    with pytest.raises(DatabaseError, match="ACCESS_DENIED|READONLY"):
+        agent.command("CREATE TABLE agent_scratch (x UInt8) ENGINE = Memory")
+    with pytest.raises(DatabaseError, match="ACCESS_DENIED|READONLY"):
+        agent.command("TRUNCATE TABLE payments")
+
+
+@integration
+def test_agent_ro_cannot_lift_its_limits(agent: Client) -> None:
+    with pytest.raises(DatabaseError, match="READONLY|readonly"):
+        agent.query("SELECT 1 SETTINGS max_execution_time = 3600")
+
+
+@integration
+def test_agent_ro_cannot_read_fraud_labels(agent: Client, truth_database: str) -> None:
+    with pytest.raises(DatabaseError, match="ACCESS_DENIED|Not enough privileges"):
+        agent.query(f"SELECT count() FROM {truth_database}.{LABELS_TABLE}")

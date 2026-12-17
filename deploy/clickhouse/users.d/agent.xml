@@ -8,11 +8,32 @@
         </agent_profile>
     </profiles>
 
+    <quotas>
+        <agent_quota>
+            <interval>
+                <duration>60</duration>
+                <queries>300</queries>
+                <errors>50</errors>
+                <result_rows>300000</result_rows>
+                <read_rows>100000000</read_rows>
+                <execution_time>60</execution_time>
+            </interval>
+            <interval>
+                <duration>3600</duration>
+                <queries>5000</queries>
+                <errors>500</errors>
+                <result_rows>3000000</result_rows>
+                <read_rows>1000000000</read_rows>
+                <execution_time>600</execution_time>
+            </interval>
+        </agent_quota>
+    </quotas>
+
     <users>
         <agent_ro>
             <password from_env="CH_AGENT_PASSWORD"/>
             <profile>agent_profile</profile>
-            <quota>default</quota>
+            <quota>agent_quota</quota>
             <networks>
                 <ip>::/0</ip>
             </networks>
