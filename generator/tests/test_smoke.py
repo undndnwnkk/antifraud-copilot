@@ -36,5 +36,5 @@ def test_python_m_generator_runs_dry(tmp_path: Path) -> None:
 
 def test_main_rejects_unknown_flag() -> None:
     with pytest.raises(SystemExit) as exc:
-        main(["--sink", "kafka"])
+        main(["--sink", "s3"])
     assert exc.value.code == EXIT_USAGE

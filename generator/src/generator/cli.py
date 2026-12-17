@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from clickhouse_connect.driver.exceptions import ClickHouseError
+from confluent_kafka import KafkaException
 from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -23,6 +24,7 @@ from generator.alerts import (
 from generator.behavior import generate_payments
 from generator.clock import START
 from generator.fraud_report import episodes_by_scenario
+from generator.kafka_sink import KafkaDeliveryError, KafkaSettings, KafkaSink
 from generator.models import FraudScenario
 from generator.scenarios import inject_fraud
 from generator.sink import (
@@ -38,6 +40,7 @@ from generator.world import build_world, stage_rng
 EXIT_OK = 0
 EXIT_CLICKHOUSE = 1
 EXIT_USAGE = 2
+EXIT_KAFKA = 3
 
 
 class RunConfig(BaseModel):
@@ -86,7 +89,7 @@ def run(config: RunConfig, sink: Sink) -> Report:
     with _stage(stages, "alerts"):
         alerts = detect(payments, {c.id: c.timezone for c in world.clients})
     with _stage(stages, "sink"):
-        stored = sink.write(payments, labels)
+        stored = sink.write(payments, labels, {c.id: c.timezone for c in world.clients})
         if config.alerts_path is not None:
             write_alerts(alerts, config.alerts_path)
 
@@ -165,6 +168,14 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help="where to write alerts as JSON Lines (default: %(default)s)",
     )
     parser.add_argument(
+        "--sink",
+        choices=("clickhouse", "kafka"),
+        default="clickhouse",
+        help="clickhouse writes payments straight to ClickHouse; kafka sends them to the"
+        " payments topic (KAFKA_BROKERS) for the ingest and scoring services, in time order"
+        " with client_id as the key. Labels go to ClickHouse either way (default: %(default)s)",
+    )
+    parser.add_argument(
         "--dry-run", action="store_true", help="generate and report, write nothing to ClickHouse"
     )
     return parser.parse_args(argv)
@@ -194,12 +205,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _fail(f"ClickHouse settings: {_describe_invalid(err)}", EXIT_USAGE)
 
     logging.getLogger("clickhouse_connect").setLevel(logging.CRITICAL)
+    if args.sink == "kafka":
+        return _run_kafka(config, settings)
     try:
         with ClickHouseSink.connect(settings) as sink:
             report = run(config, sink)
     except ClickHouseError as err:
         return _fail(f"ClickHouse at {settings.url()}: {describe_error(err)}", EXIT_CLICKHOUSE)
     print(render(report, settings.url()))
+    return EXIT_OK
+
+
+def _run_kafka(config: RunConfig, clickhouse: ClickHouseSettings) -> int:
+    try:
+        kafka = KafkaSettings.from_env(os.environ)
+    except ValueError as err:
+        return _fail(f"Kafka settings: {_describe_invalid(err)}", EXIT_USAGE)
+    try:
+        with KafkaSink.connect(kafka, clickhouse) as sink:
+            report = run(config, sink)
+    except ClickHouseError as err:
+        return _fail(f"ClickHouse at {clickhouse.url()}: {describe_error(err)}", EXIT_CLICKHOUSE)
+    except (KafkaDeliveryError, KafkaException) as err:
+        return _fail(f"Kafka at {kafka.brokers}: {err}", EXIT_KAFKA)
+    print(render(report, f"kafka {kafka.brokers}, labels in {clickhouse.url()}"))
     return EXIT_OK
 
 
