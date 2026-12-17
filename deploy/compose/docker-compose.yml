@@ -89,7 +89,7 @@ services:
       start_period: 5s
 
   postgres:
-    image: postgres:18.7-alpine
+    image: pgvector/pgvector:0.8.1-pg18-trixie
     container_name: postgres
     deploy:
       resources:
@@ -104,6 +104,11 @@ services:
       KEYCLOAK_DB_NAME: ${KEYCLOAK_DB_NAME:-keycloak}
       KEYCLOAK_DB_USER: ${KEYCLOAK_DB_USER:-keycloak}
       KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set KEYCLOAK_DB_PASSWORD in .env}
+      KNOWLEDGE_DB_NAME: ${KNOWLEDGE_DB_NAME:-knowledge}
+      KNOWLEDGE_DB_USER: ${KNOWLEDGE_DB_USER:-knowledge}
+      KNOWLEDGE_DB_PASSWORD: ${KNOWLEDGE_DB_PASSWORD:?set KNOWLEDGE_DB_PASSWORD in .env}
+      KNOWLEDGE_RO_USER: ${KNOWLEDGE_RO_USER:-knowledge_ro}
+      KNOWLEDGE_RO_PASSWORD: ${KNOWLEDGE_RO_PASSWORD:?set KNOWLEDGE_RO_PASSWORD in .env}
     volumes:
       - postgres_data:/var/lib/postgresql
       - ./postgres/init:/docker-entrypoint-initdb.d:ro,Z

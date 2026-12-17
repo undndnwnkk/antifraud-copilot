@@ -17,6 +17,7 @@ GOOSE                 := $(TOOLS_DIR)/goose-$(GOOSE_VERSION)
 
 MIGRATIONS_DIR ?= migrations/clickhouse
 GOOSE_TABLE    ?= default.goose_db_version
+KNOWLEDGE_MIGRATIONS_DIR ?= migrations/knowledge
 
 PY_DIRS  ?= generator agent
 GEN_ARGS ?=
@@ -33,7 +34,9 @@ define require_service
 endef
 
 .PHONY: help build test lint lint-fix fmt tidy up down ps logs smoke clean clean-bin \
-	py-lint py-test py-test-integration py-test-llm py-fmt gen migrate migrate-status migrate-create migrate-down
+	py-lint py-test py-test-integration py-test-llm py-fmt gen migrate migrate-clickhouse migrate-status \
+	migrate-create migrate-down migrate-knowledge migrate-knowledge-status migrate-knowledge-down \
+	knowledge-db index-knowledge
 
 help: ## Show this help
 	@echo "Usage: make <target>"
@@ -90,7 +93,9 @@ GOOSE_CH = set -a && . "$(abspath $(ENV_FILE))" && \
 	GOOSE_TABLE="$(GOOSE_TABLE)" && set +a && \
 	$(GOOSE) -env=none -dir $(MIGRATIONS_DIR)
 
-migrate: $(ENV_FILE) $(GOOSE) ## Apply all pending migrations, needs make up
+migrate: migrate-clickhouse migrate-knowledge ## Apply all pending migrations (ClickHouse and knowledge), needs make up
+
+migrate-clickhouse: $(ENV_FILE) $(GOOSE) ## Apply pending ClickHouse migrations, needs make up
 	$(GOOSE_CH) up
 
 migrate-status: $(ENV_FILE) $(GOOSE) ## Show which migrations are applied, needs make up
@@ -102,6 +107,28 @@ migrate-create: $(GOOSE) ## Create an SQL migration, e.g. make migrate-create NA
 
 migrate-down: $(ENV_FILE) $(GOOSE) ## Roll back the last applied migration, needs make up
 	$(GOOSE_CH) down
+
+GOOSE_PG = set -a && . "$(abspath $(ENV_FILE))" && \
+	KNOWLEDGE_RO_USER="$${KNOWLEDGE_RO_USER:-knowledge_ro}" && \
+	GOOSE_DRIVER=postgres && \
+	GOOSE_DBSTRING="postgres://$${KNOWLEDGE_DB_USER:-knowledge}:$${KNOWLEDGE_DB_PASSWORD}@localhost:$${POSTGRES_PORT:-5432}/$${KNOWLEDGE_DB_NAME:-knowledge}?sslmode=disable" && \
+	set +a && \
+	$(GOOSE) -env=none -dir $(KNOWLEDGE_MIGRATIONS_DIR)
+
+knowledge-db: $(ENV_FILE) ## Create the knowledge database and roles in a running Postgres (safe to rerun)
+	$(COMPOSE) exec -T postgres bash /docker-entrypoint-initdb.d/02-create-knowledge-db.sh
+
+migrate-knowledge: $(ENV_FILE) $(GOOSE) ## Apply pending knowledge (pgvector) migrations, needs make up
+	$(GOOSE_PG) up
+
+migrate-knowledge-status: $(ENV_FILE) $(GOOSE) ## Show applied knowledge migrations
+	$(GOOSE_PG) status
+
+migrate-knowledge-down: $(ENV_FILE) $(GOOSE) ## Roll back the last knowledge migration
+	$(GOOSE_PG) down
+
+index-knowledge: $(ENV_FILE) ## Embed agent/knowledge/*.md into pgvector, needs make up, migrate and ollama with bge-m3
+	uv run --directory agent agent index-knowledge
 
 py-lint: ## Lint Python projects (generator, agent): ruff check, ruff format --check, mypy
 	@set -e; for dir in $(PY_DIRS); do \
