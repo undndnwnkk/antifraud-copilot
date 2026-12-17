@@ -6,6 +6,10 @@ from pydantic import BaseModel, ConfigDict, Field
 type StopReason = Literal["end_turn", "tool_use", "max_tokens", "refusal"]
 
 
+class LLMError(Exception):
+    pass
+
+
 class ToolSpec(BaseModel):
     model_config = ConfigDict(frozen=True)
 

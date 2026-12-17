@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 from typing import Literal, cast
 
-from anthropic import Anthropic, omit
+from anthropic import Anthropic, APIError, omit
 from anthropic.types.beta import (
     BetaContentBlockParam,
     BetaMessage,
@@ -13,6 +13,7 @@ from anthropic.types.beta import (
 
 from agent.llm.base import (
     Completed,
+    LLMError,
     Message,
     Response,
     StopReason,
@@ -130,7 +131,21 @@ class AnthropicProvider:
         self._effort: Effort = effort
 
     def complete(self, system: str, messages: list[Message], tools: list[ToolSpec]) -> Response:
-        reply = self._client.beta.messages.create(
+        try:
+            return from_anthropic(self._create(system, messages, tools))
+        except APIError as err:
+            raise LLMError(f"Anthropic request failed: {err}") from err
+
+    def stream(
+        self, system: str, messages: list[Message], tools: list[ToolSpec]
+    ) -> Iterator[StreamEvent]:
+        try:
+            yield from self._stream(system, messages, tools)
+        except APIError as err:
+            raise LLMError(f"Anthropic request failed: {err}") from err
+
+    def _create(self, system: str, messages: list[Message], tools: list[ToolSpec]) -> BetaMessage:
+        return self._client.beta.messages.create(
             model=self._model,
             max_tokens=MAX_TOKENS,
             system=system or omit,
@@ -141,9 +156,8 @@ class AnthropicProvider:
             betas=[FALLBACK_BETA],
             fallbacks="default",
         )
-        return from_anthropic(reply)
 
-    def stream(
+    def _stream(
         self, system: str, messages: list[Message], tools: list[ToolSpec]
     ) -> Iterator[StreamEvent]:
         with self._client.beta.messages.stream(

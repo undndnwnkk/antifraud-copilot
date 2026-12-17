@@ -38,7 +38,7 @@ class ToolResult(BaseModel):
     columns: list[str]
     rows: list[list[JsonValue]]
     truncated: bool
-    payment_ids: frozenset[UUID] = Field(exclude=True)
+    payment_ids: frozenset[UUID] = Field(default=frozenset(), exclude=True)
 
     def for_model(self) -> str:
         return json.dumps(
