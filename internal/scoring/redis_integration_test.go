@@ -51,12 +51,26 @@ func TestRealRedisRunsTheScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got[5]) != 1 || got[5][0] != scoring.RuleBurst {
-		t.Fatalf("rules = %v", got)
+	if got[5].Err != nil || len(got[5].Rules) != 1 || got[5].Rules[0] != scoring.RuleBurst {
+		t.Fatalf("rules = %+v", got)
 	}
 	again, err := s.Score(ctx, inputs[5:])
-	if err != nil || len(again[0]) != 1 {
-		t.Fatalf("redelivery = %v, %v", again, err)
+	if err != nil || again[0].Err != nil || len(again[0].Rules) != 1 {
+		t.Fatalf("redelivery = %+v, %v", again, err)
+	}
+	spend := "scoring:{" + clientID.String() + "}:spend"
+	if err := rdb.HSet(ctx, spend, "total", "9223372036854775800").Err(); err != nil {
+		t.Fatal(err)
+	}
+	overflow := pay(30, 1000, "purchase", &device)
+	overflow.ClientID = clientID
+	in, err := scoring.NewInput(overflow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results, err := s.Score(ctx, []scoring.Input{in})
+	if err != nil || results[0].Err == nil {
+		t.Fatalf("an int64 overflow in Redis must fail only that payment: %+v, %v", results, err)
 	}
 	ttl, err := rdb.TTL(ctx, "scoring:{"+clientID.String()+"}:spend").Result()
 	if err != nil || ttl <= 0 || ttl > time.Minute {

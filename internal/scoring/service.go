@@ -13,7 +13,7 @@ import (
 )
 
 type State interface {
-	Score(ctx context.Context, inputs []Input) ([][]Rule, error)
+	Score(ctx context.Context, inputs []Input) ([]Result, error)
 }
 
 type Publisher interface {
@@ -66,7 +66,7 @@ func (s *Service) Process(ctx context.Context, records []*kgo.Record) (Stats, er
 		s.log.Warn("payment not scored", "topic", rec.Topic, "partition", rec.Partition, "offset", rec.Offset, "error", err)
 	}
 
-	var results [][]Rule
+	var results []Result
 	if err := retry.Until(ctx, s.log, s.backoff, "score payments", func(ctx context.Context) error {
 		var err error
 		results, err = s.state.Score(ctx, inputs)
@@ -74,11 +74,16 @@ func (s *Service) Process(ctx context.Context, records []*kgo.Record) (Stats, er
 	}); err != nil {
 		return stats, err
 	}
-	stats.Scored = len(inputs)
 
 	var alerts []Alert
-	for i, rules := range results {
-		for _, rule := range rules {
+	for i, result := range results {
+		if result.Err != nil {
+			stats.Skipped++
+			s.log.Error("payment could not be scored and is skipped", "payment_id", payments[i].ID, "error", result.Err)
+			continue
+		}
+		stats.Scored++
+		for _, rule := range result.Rules {
 			alerts = append(alerts, NewAlert(payments[i], rule))
 			stats.Alerts[rule]++
 		}

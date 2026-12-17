@@ -83,7 +83,8 @@ func TestDecodeRejectsBadPayments(t *testing.T) {
 		want    string
 	}{
 		{name: "fractional amount", changes: map[string]any{"amount_kopecks": 10.5}, want: "amount_kopecks"},
-		{name: "zero amount", changes: map[string]any{"amount_kopecks": 0}, want: "positive"},
+		{name: "zero amount", changes: map[string]any{"amount_kopecks": 0}, want: "amount_kopecks must be from 1"},
+		{name: "absurd amount", changes: map[string]any{"amount_kopecks": int64(9223372036854775807)}, want: "amount_kopecks must be from 1"},
 		{name: "unknown operation", changes: map[string]any{"operation": "refund"}, want: "operation"},
 		{name: "missing id", changes: map[string]any{"id": nil}, want: "id is missing"},
 		{name: "bad mcc", changes: map[string]any{"mcc": "54"}, want: "mcc"},

@@ -48,8 +48,8 @@ func run(log *slog.Logger) error {
 	}
 	var r envconfig.Reader
 	kafkaCfg := kafka.LoadConfig(&r)
-	redisCfg := scoring.LoadRedisConfig(&r)
-	if err := r.Err(); err != nil {
+	redisCfg, redisErr := scoring.LoadRedisConfig(&r)
+	if err := errors.Join(r.Err(), redisErr); err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
 

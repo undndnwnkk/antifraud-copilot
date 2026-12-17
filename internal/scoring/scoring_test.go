@@ -14,6 +14,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/undndnwnkk/antifraud-copilot/internal/payment"
+	"github.com/undndnwnkk/antifraud-copilot/internal/platform/envconfig"
 	"github.com/undndnwnkk/antifraud-copilot/internal/platform/retry"
 	"github.com/undndnwnkk/antifraud-copilot/internal/scoring"
 )
@@ -79,9 +80,16 @@ func score(t *testing.T, s *scoring.RedisState, payments ...payment.Payment) [][
 		}
 		inputs[i] = in
 	}
-	out, err := s.Score(context.Background(), inputs)
+	results, err := s.Score(context.Background(), inputs)
 	if err != nil {
 		t.Fatal(err)
+	}
+	out := make([][]scoring.Rule, len(results))
+	for i, r := range results {
+		if r.Err != nil {
+			t.Fatalf("payment %d: %v", i, r.Err)
+		}
+		out[i] = r.Rules
 	}
 	return out
 }
@@ -176,7 +184,7 @@ type flakyState struct {
 	failures int
 }
 
-func (f *flakyState) Score(ctx context.Context, inputs []scoring.Input) ([][]scoring.Rule, error) {
+func (f *flakyState) Score(ctx context.Context, inputs []scoring.Input) ([]scoring.Result, error) {
 	if f.failures > 0 {
 		f.failures--
 		return nil, errors.New("redis is down")
@@ -231,5 +239,53 @@ func TestServicePublishesAlertsAndSkipsBadRecords(t *testing.T) {
 	}
 	if decoded["rule"] != "burst" || decoded["ts"] != "2026-11-01T12:05:00Z" {
 		t.Errorf("alert JSON = %s", body)
+	}
+}
+
+func TestSpikeIsExactForHugeNumbers(t *testing.T) {
+	const big = 9_000_000_000_000_000_000
+	if !scoring.Spike(payment.MaxAmountKopecks, 1_000_000, 1) {
+		t.Error("10^13 x 10^6 overflows int64 and must still compare as larger")
+	}
+	if scoring.Spike(1, 5, big) {
+		t.Error("5 x 9e18 overflows int64 and must still compare as larger")
+	}
+	if scoring.Spike(5000, 5, 5000) || !scoring.Spike(5001, 5, 5000) {
+		t.Error("the boundary is strictly more than five times the average")
+	}
+}
+
+func TestBrokenStateSkipsOnlyThatPayment(t *testing.T) {
+	s, srv := state(t)
+	poisoned := pay(0, 100, "purchase", nil)
+	if err := srv.Set("scoring:{"+client.String()+"}:spend", "not a hash"); err != nil {
+		t.Fatal(err)
+	}
+	other := pay(1, 100, "purchase", nil)
+	other.ClientID = uuid.New()
+
+	inputs := make([]scoring.Input, 0, 2)
+	for _, p := range []payment.Payment{poisoned, other} {
+		in, err := scoring.NewInput(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inputs = append(inputs, in)
+	}
+	results, err := s.Score(context.Background(), inputs)
+	if err != nil {
+		t.Fatalf("one bad payment failed the batch: %v", err)
+	}
+	if results[0].Err == nil || results[1].Err != nil {
+		t.Fatalf("results = %+v", results)
+	}
+}
+
+func TestStateTTLMustCoverTheBurstWindow(t *testing.T) {
+	t.Setenv("REDIS_PASSWORD", "x")
+	t.Setenv("SCORING_STATE_TTL", "5m")
+	var r envconfig.Reader
+	if _, err := scoring.LoadRedisConfig(&r); err == nil {
+		t.Error("a TTL shorter than the burst window was accepted")
 	}
 }

@@ -12,6 +12,8 @@ import (
 	"github.com/google/uuid"
 )
 
+const MaxAmountKopecks = 10_000_000_000_000
+
 var (
 	ErrInvalid = errors.New("invalid payment")
 
@@ -74,8 +76,8 @@ func (p Payment) validate() error {
 		return fmt.Errorf("unknown operation %q", p.Operation)
 	case !statuses[p.Status]:
 		return fmt.Errorf("unknown status %q", p.Status)
-	case p.AmountKopecks <= 0:
-		return fmt.Errorf("amount_kopecks must be positive, got %d", p.AmountKopecks)
+	case p.AmountKopecks <= 0 || p.AmountKopecks > MaxAmountKopecks:
+		return fmt.Errorf("amount_kopecks must be from 1 to %d, got %d", int64(MaxAmountKopecks), p.AmountKopecks)
 	case !currency.MatchString(p.Currency):
 		return fmt.Errorf("currency %q is not an ISO 4217 code", p.Currency)
 	case !country.MatchString(p.Country):
