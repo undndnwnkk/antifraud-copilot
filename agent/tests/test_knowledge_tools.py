@@ -1,5 +1,5 @@
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -136,3 +136,44 @@ def test_database_failure_is_text_for_the_model() -> None:
     outcome = registry(Embedder(), search).execute(call("search_policies", query="card testing"))
     assert outcome.is_error
     assert outcome.text == "search_policies failed: connection refused"
+
+
+def test_loop_cites_a_policy_passage_in_the_dossier() -> None:
+    from agent.case import AlertRule, Case
+    from agent.llm.base import Completed, Message, Response, StreamEvent, ToolSpec
+    from agent.loop import investigate
+    from agent.prompts import SUBMIT_DOSSIER
+
+    case = Case(
+        case_id=UUID(int=1),
+        client_id=UUID(int=2),
+        payment_id=UUID(int=3),
+        alert_ts=datetime(2026, 11, 7, 3, 1, tzinfo=UTC),
+        rule=AlertRule.BURST,
+    )
+    dossier = {
+        "recommendation": "needs_review",
+        "scenario": "card_testing",
+        "risk_score": 55,
+        "summary": "Pattern matches the card testing typology; data to confirm is missing.",
+        "evidence": [{"ref": "E1", "claim": "Typology: bursts of small declined payments"}],
+    }
+    turns = [
+        [ToolCall(id="a", name="search_policies", arguments={"query": "card testing burst"})],
+        [ToolCall(id="b", name=SUBMIT_DOSSIER, arguments=dossier)],
+    ]
+
+    class Provider:
+        def complete(self, system: str, messages: list[Message], tools: list[ToolSpec]) -> Response:
+            raise AssertionError
+
+        def stream(
+            self, system: str, messages: list[Message], tools: list[ToolSpec]
+        ) -> Iterator[StreamEvent]:
+            assert "search_policies" in system
+            yield Completed(response=Response(stop_reason="tool_use", tool_calls=turns.pop(0)))
+
+    result = investigate(case, Provider(), registry(Embedder(), Search()))
+    assert result.status == "completed"
+    assert result.results[0].tool == "search_policies"
+    assert result.dossier is not None
