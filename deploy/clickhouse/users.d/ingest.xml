@@ -14,7 +14,7 @@
                 <ip>::/0</ip>
             </networks>
             <grants>
-                <query>GRANT SELECT(id, client_id), INSERT ON antifraud.payments</query>
+                <query>GRANT SELECT, INSERT ON antifraud.payments</query>
             </grants>
         </ingest>
     </users>

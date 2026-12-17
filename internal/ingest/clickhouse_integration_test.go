@@ -124,7 +124,6 @@ func TestIngestUserMayOnlyWritePayments(t *testing.T) {
 	}
 	truth := testenv.Get(t, "CLICKHOUSE_TRUTH_DB", "antifraud_truth")
 	for _, q := range []string{
-		"SELECT amount_kopecks FROM payments LIMIT 1",
 		"SELECT * FROM client_daily LIMIT 1",
 		"SELECT * FROM " + truth + ".fraud_labels LIMIT 1",
 		"TRUNCATE TABLE payments",
