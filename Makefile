@@ -39,7 +39,8 @@ endef
 	py-lint py-test py-test-integration py-test-llm py-fmt gen migrate migrate-clickhouse migrate-status \
 	migrate-create migrate-down migrate-knowledge migrate-knowledge-status migrate-knowledge-down \
 	knowledge-db index-knowledge obs-up obs-down obs-ps eval-replay topics \
-	cases-db migrate-cases migrate-cases-status migrate-cases-down test-integration worker
+	cases-db migrate-cases migrate-cases-status migrate-cases-down test-integration worker \
+	ui-install ui-dev ui-lint ui-test ui-build
 
 help: ## Show this help
 	@echo "Usage: make <target>"
@@ -219,6 +220,23 @@ obs-ps: $(ENV_FILE) ## Show observability containers
 
 worker: $(ENV_FILE) ## Run the agent worker: investigations requested in case-api (costs LLM tokens), needs case-api
 	uv run --directory agent agent worker
+
+UI_DIR := ui
+
+ui-install: ## Install the analyst UI's npm dependencies from the lockfile
+	npm --prefix $(UI_DIR) ci
+
+ui-dev: ## Run the analyst UI on http://localhost:5173 (needs gateway, case-api and Keycloak)
+	npm --prefix $(UI_DIR) run dev
+
+ui-lint: ## Lint and type-check the analyst UI
+	npm --prefix $(UI_DIR) run lint
+
+ui-test: ## Run the analyst UI's tests
+	npm --prefix $(UI_DIR) test
+
+ui-build: ## Build the analyst UI into ui/dist
+	npm --prefix $(UI_DIR) run build
 
 eval-replay: ## Replay the recorded agent eval run without any service or API key
 	uv run --directory agent agent eval-replay evals/runs/claude-opus-5-5.json
