@@ -49,7 +49,22 @@ uv run --directory agent agent decide <case_id> reject --analyst alice --comment
 uv run --directory agent agent show <case_id>             # case, investigation and decision as JSON
 ```
 
-`approve` means the payment is legitimate, `reject` means fraud is confirmed. Needs `make up migrate
+`approve` means the payment is legitimate, `reject` means fraud is confirmed.
+
+## MCP server
+
+`agent mcp` serves the same six tools over MCP on stdio (`src/agent/mcp_server.py`), for an analyst
+working in an MCP client such as Claude Code. There is no case here, so each call names `client_id`
+and `at` itself; everything else is the same: pydantic validation, `agent_ro`, the quota, errors as
+tool results. Settings come from the same `.env`. For Claude Code, in `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "antifraud": {"command": "uv", "args": ["run", "--directory", "agent", "agent", "mcp"]}
+  }
+}
+``` Needs `make up migrate
 gen` and `ANTHROPIC_API_KEY`.
 
 The Anthropic provider sends requests with server-side refusal fallbacks

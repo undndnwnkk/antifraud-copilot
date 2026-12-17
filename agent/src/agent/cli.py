@@ -6,17 +6,19 @@ from datetime import UTC, datetime
 from typing import Any, TextIO
 from uuid import UUID
 
+import anyio
 from langgraph.types import Command
 from pydantic import ValidationError
 
-from agent.app import App, open_app, pending_review
+from agent.app import App, connect_clickhouse, open_app, pending_review
 from agent.case import AlertRule, Decision
 from agent.config import Settings
 from agent.dossier import Dossier
 from agent.graph import thread_config
+from agent.mcp_server import serve_stdio
 from agent.pricing import format_usd
 from agent.store import CaseNotFoundError
-from agent.tools.registry import describe_validation_error
+from agent.tools.registry import ClickHouseRunner, describe_validation_error
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -49,6 +51,8 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
 
     show = commands.add_parser("show", help="print the stored investigation and decision")
     show.add_argument("case_id", type=UUID)
+
+    commands.add_parser("mcp", help="serve the agent's read-only tools over MCP on stdio")
 
     return parser.parse_args(argv)
 
@@ -210,6 +214,13 @@ def main(argv: Sequence[str] | None = None, out: TextIO = sys.stdout) -> int:
     except ValidationError as err:
         out.write(f"settings: {describe_validation_error(err)}\n")
         return EXIT_USAGE
+    if args.command == "mcp":
+        client = connect_clickhouse(settings)
+        try:
+            anyio.run(serve_stdio, ClickHouseRunner(client))
+        finally:
+            client.close()
+        return EXIT_OK
     try:
         with open_app(settings) as app:
             return COMMANDS[args.command](app, args, out)
