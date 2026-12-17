@@ -16,6 +16,7 @@ import (
 	"github.com/undndnwnkk/antifraud-copilot/internal/caseapi"
 	"github.com/undndnwnkk/antifraud-copilot/internal/platform/auth"
 	"github.com/undndnwnkk/antifraud-copilot/internal/platform/envconfig"
+	"github.com/undndnwnkk/antifraud-copilot/internal/platform/health"
 	"github.com/undndnwnkk/antifraud-copilot/internal/platform/httpserver"
 	"github.com/undndnwnkk/antifraud-copilot/internal/platform/kafka"
 	"github.com/undndnwnkk/antifraud-copilot/internal/platform/logging"
@@ -32,10 +33,25 @@ func main() {
 	log := logging.New(serviceName)
 	slog.SetDefault(log)
 
+	if len(os.Args) > 1 && os.Args[1] == health.ProbeCommand {
+		os.Exit(probe())
+	}
+
 	if err := run(log); err != nil {
 		log.Error("service failed", "error", err)
 		os.Exit(1)
 	}
+}
+
+func probe() int {
+	cfg, err := httpserver.LoadConfig(defaultPort)
+	if err != nil {
+		return 1
+	}
+	if err := health.Probe(context.Background(), cfg.Port); err != nil {
+		return 1
+	}
+	return 0
 }
 
 func run(log *slog.Logger) error {
