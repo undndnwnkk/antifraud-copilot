@@ -51,7 +51,7 @@ endef
 	migrate-create migrate-down migrate-knowledge migrate-knowledge-status migrate-knowledge-down \
 	knowledge-db index-knowledge obs-up obs-down obs-ps eval-replay topics \
 	cases-db migrate-cases migrate-cases-status migrate-cases-down test-integration worker \
-	ui-install ui-dev ui-lint ui-test ui-build k8s-tools
+	ui-install ui-dev ui-lint ui-test ui-build k8s-tools images
 
 help: ## Show this help
 	@echo "Usage: make <target>"
@@ -262,6 +262,22 @@ obs-ps: $(ENV_FILE) ## Show observability containers
 
 worker: $(ENV_FILE) ## Run the agent worker: investigations requested in case-api (costs LLM tokens), needs case-api
 	uv run --directory agent agent worker
+
+IMAGE_PREFIX ?= antifraud
+IMAGE_TAG    ?= dev
+IMAGES       := $(addprefix $(IMAGE_PREFIX)/,$(SERVICES) agent ui)
+
+images: $(addprefix image-,$(SERVICES)) image-agent image-ui ## Build every service image ($(IMAGE_PREFIX)/<name>:$(IMAGE_TAG))
+
+image-agent: ## Build the agent worker image
+	docker build -t $(IMAGE_PREFIX)/agent:$(IMAGE_TAG) agent
+
+image-ui: ## Build the analyst UI image (nginx)
+	docker build -t $(IMAGE_PREFIX)/ui:$(IMAGE_TAG) ui
+
+image-%: ## Build one Go service image, e.g. make image-gateway
+	$(call require_service,$*)
+	docker build -f deploy/docker/go.Dockerfile --build-arg SERVICE=$* -t $(IMAGE_PREFIX)/$*:$(IMAGE_TAG) .
 
 UI_DIR := ui
 
