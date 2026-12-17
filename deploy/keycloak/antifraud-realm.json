@@ -1,0 +1,159 @@
+{
+  "realm": "antifraud",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": false,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "roles": {
+    "realm": [
+      {
+        "name": "analyst",
+        "description": "Reviews cases and approves or rejects them"
+      },
+      {
+        "name": "auditor",
+        "description": "Reads cases, dossiers and decisions"
+      },
+      {
+        "name": "agent",
+        "description": "The AI agent: reads cases and attaches dossiers, never decides"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "analyst-ui",
+      "name": "Analyst UI",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "${ANALYST_UI_URL:http://localhost:5173}/*"
+      ],
+      "webOrigins": [
+        "${ANALYST_UI_URL:http://localhost:5173}"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "${ANALYST_UI_URL:http://localhost:5173}/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "antifraud-api audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "antifraud-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "antifraud-agent",
+      "name": "AI agent",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${AGENT_CLIENT_SECRET}",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "antifraud-api audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "antifraud-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "antifraud-dev",
+      "name": "Local development and tests only: password grant for the demo users",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "protocolMappers": [
+        {
+          "name": "antifraud-api audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "antifraud-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-antifraud-agent",
+      "enabled": true,
+      "serviceAccountClientId": "antifraud-agent",
+      "realmRoles": [
+        "agent"
+      ]
+    },
+    {
+      "username": "analyst",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Anna",
+      "lastName": "Analyst",
+      "email": "analyst@antifraud.local",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KEYCLOAK_ANALYST_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "analyst"
+      ]
+    },
+    {
+      "username": "auditor",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Oleg",
+      "lastName": "Auditor",
+      "email": "auditor@antifraud.local",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KEYCLOAK_AUDITOR_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "auditor"
+      ]
+    }
+  ]
+}
