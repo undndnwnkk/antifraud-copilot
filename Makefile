@@ -33,7 +33,7 @@ define require_service
 endef
 
 .PHONY: help build test lint lint-fix fmt tidy up down ps logs smoke clean clean-bin \
-	py-lint py-test py-test-integration py-fmt gen migrate migrate-status migrate-create migrate-down
+	py-lint py-test py-test-integration py-test-llm py-fmt gen migrate migrate-status migrate-create migrate-down
 
 help: ## Show this help
 	@echo "Usage: make <target>"
@@ -123,6 +123,9 @@ py-test-integration: $(GOOSE) ## Run Python integration tests, needs make up, ma
 		GOOSE=$(GOOSE) MIGRATIONS_DIR=$(abspath $(MIGRATIONS_DIR)) \
 			uv run --directory $$dir pytest -m integration; \
 	done
+
+py-test-llm: $(ENV_FILE) ## Run the agent end to end against the real LLM (costs money), needs make up migrate gen
+	uv run --directory agent pytest -m llm
 
 gen: $(ENV_FILE) ## Generate payments into ClickHouse, needs make up; flags: GEN_ARGS="--seed 7"
 	uv run --directory generator generator $(GEN_ARGS)

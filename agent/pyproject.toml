@@ -47,10 +47,11 @@ addopts = [
     "--strict-config",
     "--import-mode=importlib",
     "-m",
-    "not integration",
+    "not integration and not llm",
 ]
 markers = [
     "integration: needs a running ClickHouse (make up); run with make py-test-integration",
+    "llm: calls the real LLM and costs money; needs make up migrate gen; make py-test-llm",
 ]
 
 [dependency-groups]

@@ -32,6 +32,7 @@ make clean                 # stops infra and DELETES its volumes
 make py-lint py-test       # Python, every project in PY_DIRS (generator, agent): ruff + mypy, pytest
 make py-fmt                # Python: ruff --fix + ruff format
 make py-test-integration   # Python tests marked integration, needs make up, make migrate and make gen
+make py-test-llm           # agent end to end against the real LLM, costs money; needs ANTHROPIC_API_KEY too
 make gen                   # generate payments into ClickHouse, needs make up; GEN_ARGS="--seed 7 --dry-run"
 make migrate               # apply pending ClickHouse migrations, needs make up; make migrate-status / migrate-down
 make migrate-create NAME=add_merchants   # new goose SQL migration in migrations/clickhouse/
