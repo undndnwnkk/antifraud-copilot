@@ -14,6 +14,7 @@ from agent.llm.base import (
     Message,
     Response,
     TextDelta,
+    ThinkingDelta,
     ToolCall,
     ToolCallStarted,
     ToolSpec,
@@ -24,6 +25,10 @@ from agent.prompts import SUBMIT_DOSSIER, SYSTEM_PROMPT, case_brief
 from agent.tools.registry import Registry, ToolResult, describe_validation_error
 
 NUDGE = f"Call {SUBMIT_DOSSIER} now with the evidence you have; do not answer in plain text."
+
+
+class OutOfTimeError(Exception):
+    pass
 
 
 class Budget(BaseModel):
@@ -54,7 +59,7 @@ class ToolFinished(BaseModel):
     error: str | None
 
 
-type LoopEvent = TextDelta | ToolCallStarted | StepStarted | ToolFinished
+type LoopEvent = TextDelta | ThinkingDelta | ToolCallStarted | StepStarted | ToolFinished
 type EventSink = Callable[[LoopEvent], None]
 
 
@@ -116,7 +121,7 @@ class _Run:
             self.on_event(StepStarted(step=self.steps))
             try:
                 response = self.ask()
-            except LLMError as err:
+            except (LLMError, OutOfTimeError) as err:
                 return self.finish(str(err))
             self.usage += response.usage
             self.model = response.model or self.model
@@ -149,10 +154,18 @@ class _Run:
         return self.finish(f"step budget of {self.budget.max_steps} is used up")
 
     def ask(self) -> Response:
-        for event in self.provider.stream(SYSTEM_PROMPT, self.messages, self.tools):
-            if isinstance(event, Completed):
-                return event.response
-            self.on_event(event)
+        stream = self.provider.stream(SYSTEM_PROMPT, self.messages, self.tools)
+        try:
+            for event in stream:
+                if isinstance(event, Completed):
+                    return event.response
+                if self.out_of_time():
+                    raise OutOfTimeError(self.time_failure())
+                self.on_event(event)
+        finally:
+            close = getattr(stream, "close", None)
+            if close is not None:
+                close()
         raise LLMError("the provider stream ended without a response")
 
     def time_failure(self) -> str:

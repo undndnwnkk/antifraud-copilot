@@ -78,6 +78,13 @@ class TextDelta(BaseModel):
     text: str
 
 
+class ThinkingDelta(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    kind: Literal["thinking"] = "thinking"
+    chars: int
+
+
 class ToolCallStarted(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -93,7 +100,7 @@ class Completed(BaseModel):
     response: Response
 
 
-type StreamEvent = TextDelta | ToolCallStarted | Completed
+type StreamEvent = TextDelta | ThinkingDelta | ToolCallStarted | Completed
 
 
 class LLMProvider(Protocol):

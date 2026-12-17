@@ -1,0 +1,36 @@
+name: agent-eval
+
+on:
+  pull_request:
+    paths:
+      - "agent/**"
+      - ".github/workflows/agent-eval.yml"
+  push:
+    branches: [main]
+    paths:
+      - "agent/**"
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.10"
+          enable-cache: true
+      - name: Replay the recorded eval run on two fraud and two legit cases
+        run: >-
+          uv run --locked --directory agent agent eval-replay evals/runs/claude-opus-5-5.json
+          --case 8cfb1806-3186-5fe9-99a9-c63d90b5cf5b
+          --case 5db29b89-df81-5919-bbb2-2c65a2f9c431
+          --case 9fdbb947-902b-5c94-9b31-655117545693
+          --case 19981d71-7082-50e7-997a-47fa9f5f9b81
+      - name: Eval unit tests
+        run: uv run --locked --directory agent pytest tests/test_evals.py tests/test_eval_recordings.py

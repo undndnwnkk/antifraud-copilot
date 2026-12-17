@@ -15,6 +15,15 @@ from agent.tools.models import CaseScope
 DEFAULT_MAX_CALLS = 30
 
 
+class NoQueries:
+    def rows(self, sql: str, parameters: Mapping[str, object]) -> list[dict[str, Any]]:
+        raise AssertionError("tools are passed already bound")
+
+
+def registry_for(scope: CaseScope, tools: Sequence[Tool], max_calls: int) -> "Registry":
+    return Registry(NoQueries(), scope, tools=(), max_calls=max_calls, extra_tools=tools)
+
+
 class ClickHouseRunner:
     def __init__(self, client: Client) -> None:
         self._client = client

@@ -9,7 +9,8 @@ query catalog in `queries/` and only suggests a decision: a human analyst decide
 - `src/agent/ch.py`: ClickHouse client for `agent_ro`.
 - `src/agent/llm/base.py`: `LLMProvider` protocol and its own types (`Message`, `ToolSpec`,
   `ToolCall`, `Response`), so SDK types stay inside the providers.
-- `src/agent/llm/anthropic.py`: Claude via the Anthropic SDK; `llm/ollama.py` is a stub.
+- `src/agent/llm/anthropic.py`: Claude via the Anthropic SDK; `llm/ollama.py`: a local model through
+  Ollama's `/api/chat` with streaming and tool calling.
 - `src/agent/llm/factory.py`: `make_provider(settings)` picks the provider by `LLM_PROVIDER`.
 - `src/agent/tools/`: one tool per query in `queries/` (`catalog.py`), pydantic inputs and rows
   (`models.py`), `Registry` that runs them for one case (`registry.py`).
@@ -54,7 +55,8 @@ uv run --directory agent agent decide <case_id> reject --analyst alice --comment
 uv run --directory agent agent show <case_id>             # case, investigation and decision as JSON
 ```
 
-`approve` means the payment is legitimate, `reject` means fraud is confirmed.
+`approve` means the payment is legitimate, `reject` means fraud is confirmed. Needs `make up migrate gen`
+and `ANTHROPIC_API_KEY`.
 
 ## Knowledge base (RAG)
 
@@ -97,6 +99,73 @@ uv run --directory agent agent search "burst of small declined payments"
 uv run --directory agent agent eval-retrieval      # recall@k and MRR on evals/retrieval.jsonl
 ```
 
+## Evals
+
+`evals/cases.jsonl` is the labelled set, built from ground truth by `agent eval-build` (defaults:
+two episodes per fraud scenario and six alerts of clients without fraud, seed 7, on the dataset of a
+default `make gen`). For a fraud episode it takes the latest alert: an earlier one may fire before
+the fraud is visible, and the agent never sees past the alert. `eval-build` reads
+`antifraud_truth` with the ClickHouse owner credentials (`CLICKHOUSE_*`); the agent's settings never
+hold them, and the agent itself never reads labels.
+
+```bash
+uv run --directory agent agent eval-run --provider anthropic --model claude-opus-5-5
+uv run --directory agent agent eval-run --provider ollama --model qwen3:8b
+uv run --directory agent agent eval-compare evals/runs/claude-opus-5-5.json evals/runs/qwen3-8b.json
+make eval-replay      # replays the recorded Claude run: no ClickHouse, Ollama or API key
+```
+
+`eval-run` runs each case through the same loop as `agent investigate`, with the six SQL tools and
+`search_policies`; `search_similar_cases` is left out, so case memory cannot leak decisions into the
+eval. It records every model response and tool result in `evals/runs/<name>.json`. `eval-replay`
+feeds a recording back through the real loop, `Registry` and dossier validation, and fails if any
+case ends differently; CI runs it on four cases (`.github/workflows/agent-eval.yml`), and a unit
+test replays every committed recording.
+
+Metrics per run:
+
+| metric | meaning |
+|---|---|
+| strict accuracy | fraud → `likely_fraud`, legit → `likely_legit` |
+| lenient accuracy | fraud → not `likely_legit`, legit → not `likely_fraud` (`needs_review` counts as fine) |
+| fraud caught / legit cleared | strict accuracy on each half |
+| scenario accuracy | the dossier's scenario on fraud cases |
+| evidence recall | share of the episode's payments visible at alert time that the evidence cites |
+| time, tool calls, tokens, cost | per case; cost is unknown for local models |
+
+## Observability
+
+Both are off unless configured, and neither changes the loop: they wrap the provider and the tools.
+
+- **Prometheus.** With `PUSHGATEWAY_URL` set, each investigation updates counters and histograms
+  (`agent_investigations_total` by model, status and recommendation, `agent_investigation_seconds`,
+  `agent_investigation_steps`, `agent_llm_tokens_total`, `agent_llm_cost_nano_usd_total`,
+  `agent_tool_calls_total`, `agent_tool_seconds`) and pushes them with a grouping key per process.
+  A failed push is logged.
+- **Langfuse.** With `AGENT_LANGFUSE_PUBLIC_KEY` and `AGENT_LANGFUSE_SECRET_KEY` set (the agent's
+  copy of the project keys, so that starting the stack does not switch tracing on), an investigation is a
+  trace: an `agent` observation for the case and its dossier, a `generation` per model turn with
+  tokens and cost, a `tool` observation per tool call.
+
+`make obs-up` starts Prometheus (:9090), Pushgateway (:9091), Grafana (:3001, dashboard "Antifraud
+agent") and a self-hosted Langfuse (:3000) with its own Postgres, ClickHouse, Redis and MinIO; the
+project and its keys come from `.env` at first start. Then uncomment `AGENT_LANGFUSE_*`,
+`LANGFUSE_HOST` and `PUSHGATEWAY_URL` in `.env`. Traces carry tool results, that is client payment
+data: point `LANGFUSE_HOST` only at a Langfuse you run yourself. Its memory limits add up to 4 GB: do not run it at
+the same time as a local chat model on a machine with 16 GB.
+
+## Local models and memory
+
+On an integrated GPU (here an AMD Radeon 680M through ROCm), the model lives in system RAM:
+`qwen3:8b` with an 8k context takes about 7 GB. Two things matter on such a machine:
+
+- Flash attention crashes the ROCm runner on gfx1035, so run Ollama with
+  `OLLAMA_FLASH_ATTENTION=false`; without it the KV cache is larger, so keep `OLLAMA_NUM_CTX` at
+  8192.
+- Keep one model loaded (`OLLAMA_MAX_LOADED_MODELS=1`): searches swap `bge-m3` in and out instead of
+  holding both. A memory limit on the Ollama service does not help, since GPU memory is not counted
+  in its cgroup; stop other heavy containers (Kafka, Keycloak, the observability stack) instead.
+
 ## MCP server
 
 `agent mcp` serves the same six tools over MCP on stdio (`src/agent/mcp_server.py`), for an analyst
@@ -110,8 +179,16 @@ tool results. Settings come from the same `.env`. For Claude Code, in `.mcp.json
     "antifraud": {"command": "uv", "args": ["run", "--directory", "agent", "agent", "mcp"]}
   }
 }
-``` Needs `make up migrate
-gen` and `ANTHROPIC_API_KEY`.
+```
+
+The Ollama provider talks to `/api/chat` with `stream: true`, tools in the function-calling format,
+`temperature: 0` and `num_ctx` from `OLLAMA_NUM_CTX` (Ollama's default of 4096 tokens is too small
+for an investigation). Ollama gives tool calls no ids, so the provider makes them; a failed tool
+result goes back prefixed with `ERROR: `, since Ollama has no `is_error`. Token counts come from
+`prompt_eval_count` and `eval_count`; local runs have no price, so their cost is unknown, not zero.
+A reply is capped by `num_predict` and by a total deadline (`OLLAMA_REQUEST_SECONDS`), and the
+provider reports thinking chunks, so the loop checks its own time budget during a long turn too.
+For Ollama `LLM_TIMEOUT_SECONDS` is the wait for each chunk, and requests are not retried.
 
 The Anthropic provider sends requests with server-side refusal fallbacks
 (`fallbacks="default"`): if the model declines for policy reasons, the API reruns the request on a
@@ -129,12 +206,17 @@ token `usage`. A failed tool result goes back with `is_error`.
 | `CH_URL` | yes | ClickHouse HTTP URL with the database, no password: `http://localhost:8123/antifraud` |
 | `CH_AGENT_USER` | yes | read-only ClickHouse user, `agent_ro` |
 | `CH_AGENT_PASSWORD` | yes | its password |
-| `LLM_PROVIDER` | yes | `anthropic` or `ollama` (not implemented yet) |
+| `LLM_PROVIDER` | yes | `anthropic` or `ollama` |
 | `LLM_MODEL` | yes | model id, e.g. `claude-opus-5-5` |
 | `ANTHROPIC_API_KEY` | with `anthropic` | API key |
 | `LLM_TIMEOUT_SECONDS` | no, 60 | timeout of one LLM request |
 | `LLM_MAX_RETRIES` | no, 2 | SDK retries; a step waits at most timeout × (retries + 1) |
 | `LLM_EFFORT` | no, `medium` | reasoning effort: `low`, `medium`, `high`, `xhigh`, `max` |
+| `OLLAMA_NUM_CTX` | no, 16384 | context window of the Ollama chat model |
+| `OLLAMA_THINK` | no, `true` | let the Ollama model think before answering (qwen3) |
+| `OLLAMA_NUM_THREAD` | no, all cores | CPU threads for the Ollama chat model |
+| `OLLAMA_NUM_PREDICT` | no, 4096 | most tokens one Ollama reply may produce, thinking included |
+| `OLLAMA_REQUEST_SECONDS` | no, 600 | total time one Ollama request may take |
 | `CH_CONNECT_TIMEOUT_SECONDS` | no, 5 | ClickHouse connect timeout |
 | `CH_SEND_RECEIVE_TIMEOUT_SECONDS` | no, 10 | ClickHouse read timeout; the server stops queries at 5 s |
 | `CASE_ALERTS_PATH` | no, `generator/data/alerts.jsonl` | alerts that become cases in the fixture store |

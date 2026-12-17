@@ -25,6 +25,11 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = Field(default=60, gt=0)
     llm_max_retries: int = Field(default=2, ge=0)
     llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    ollama_num_ctx: int = Field(default=16_384, ge=2048)
+    ollama_think: bool = True
+    ollama_num_thread: int | None = Field(default=None, ge=1)
+    ollama_num_predict: int = Field(default=4096, ge=256)
+    ollama_request_seconds: float = Field(default=600, gt=0)
     ch_connect_timeout_seconds: int = Field(default=5, gt=0)
     ch_send_receive_timeout_seconds: int = Field(default=10, gt=0)
     case_alerts_path: Path = REPO_ROOT / "generator" / "data" / "alerts.jsonl"
@@ -45,6 +50,10 @@ class Settings(BaseSettings):
     embed_model: str = "bge-m3"
     embed_timeout_seconds: float = Field(default=30, gt=0)
     embed_query_timeout_seconds: float = Field(default=10, gt=0)
+    pushgateway_url: str | None = None
+    langfuse_host: str = "http://localhost:3000"
+    agent_langfuse_public_key: str | None = None
+    agent_langfuse_secret_key: SecretStr | None = None
 
     @field_validator("ch_url", "knowledge_url")
     @classmethod

@@ -26,6 +26,7 @@ from agent.llm.base import (
     Usage,
 )
 from agent.llm.factory import make_provider
+from agent.llm.ollama import OllamaProvider
 
 THINKING = {"type": "thinking", "thinking": "", "signature": "sig"}
 TOOL_USE = {"type": "tool_use", "id": "toolu_1", "name": "velocity", "input": {"minutes": 30}}
@@ -80,9 +81,9 @@ def test_factory_limits_anthropic_client() -> None:
     assert provider._client.max_retries == 1
 
 
-def test_factory_fails_for_ollama() -> None:
-    with pytest.raises(NotImplementedError, match="ollama is not implemented yet"):
-        make_provider(settings("ollama", None))
+def test_factory_makes_ollama_provider() -> None:
+    provider = make_provider(settings("ollama", None))
+    assert isinstance(provider, OllamaProvider)
 
 
 def test_tool_spec_becomes_anthropic_tool() -> None:
