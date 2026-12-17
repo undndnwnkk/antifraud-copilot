@@ -17,7 +17,7 @@ const insertPayments = `INSERT INTO payments (id, ts, client_id, card_id, mercha
 	counterparty_id, amount_kopecks, currency, country, mcc)`
 
 const selectExisting = `SELECT id FROM payments
-	WHERE client_id IN (?) AND id IN (?)`
+	WHERE client_id IN (?) AND id IN (?) AND ts BETWEEN ? AND ?`
 
 type ClickHouseConfig struct {
 	Addr        string
@@ -77,11 +77,13 @@ func (c *ClickHouse) Existing(ctx context.Context, payments []payment.Payment) (
 	}
 	clients := make([]string, 0, len(payments))
 	ids := make([]string, 0, len(payments))
+	from, to := payments[0].TS, payments[0].TS
 	for _, p := range payments {
 		clients = append(clients, p.ClientID.String())
 		ids = append(ids, p.ID.String())
+		from, to = earlier(from, p.TS), later(to, p.TS)
 	}
-	rows, err := c.conn.Query(ctx, selectExisting, clients, ids)
+	rows, err := c.conn.Query(ctx, selectExisting, clients, ids, from.UTC(), to.UTC())
 	if err != nil {
 		return nil, fmt.Errorf("look up %d payment ids: %w", len(ids), err)
 	}
@@ -98,6 +100,20 @@ func (c *ClickHouse) Existing(ctx context.Context, payments []payment.Payment) (
 		return nil, fmt.Errorf("read payment ids: %w", err)
 	}
 	return found, nil
+}
+
+func earlier(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
+}
+
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 func (c *ClickHouse) Insert(ctx context.Context, payments []payment.Payment) error {
