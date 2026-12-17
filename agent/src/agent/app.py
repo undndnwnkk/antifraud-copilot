@@ -12,6 +12,7 @@ from langgraph.graph.state import CompiledStateGraph
 from pydantic import SecretStr
 
 from agent.case import Case, Decision
+from agent.case_api import ApiCaseStore, TokenSource
 from agent.ch import connect
 from agent.config import Settings
 from agent.graph import Investigator, ReviewState, build_graph, thread_config
@@ -28,7 +29,7 @@ from agent.rag.store import (
     PolicyHit,
     connect_knowledge,
 )
-from agent.store import FixtureCaseStore
+from agent.store import CaseStore, FixtureCaseStore
 from agent.tools.base import Tool
 from agent.tools.catalog import CATALOG, BoundSqlTool
 from agent.tools.knowledge import SearchPoliciesTool, SearchSimilarCasesTool
@@ -78,8 +79,21 @@ def lazy_clickhouse(settings: Settings) -> Lazy[Client]:
     return Lazy(lambda: connect_clickhouse(settings), lambda client: client.close())
 
 
-def make_store(settings: Settings) -> FixtureCaseStore:
-    return FixtureCaseStore(settings.case_alerts_path, settings.case_state_dir)
+def make_store(settings: Settings, stack: ExitStack) -> CaseStore:
+    if settings.case_store == "fixtures":
+        return FixtureCaseStore(settings.case_alerts_path, settings.case_state_dir)
+    if settings.agent_client_secret is None:
+        raise ValueError("AGENT_CLIENT_SECRET is required when CASE_STORE=api")
+    http = stack.enter_context(
+        httpx.Client(base_url=settings.case_api_url, timeout=settings.case_api_timeout_seconds)
+    )
+    tokens = TokenSource(
+        http,
+        settings.oidc_issuer.rstrip("/") + "/protocol/openid-connect/token",
+        settings.agent_client_id,
+        settings.agent_client_secret,
+    )
+    return ApiCaseStore(http, tokens)
 
 
 class LazyKnowledgeSearch:
@@ -210,14 +224,16 @@ class App:
     def __init__(
         self,
         settings: Settings,
-        store: FixtureCaseStore,
+        store: CaseStore,
         graph: ReviewGraph,
         knowledge: Knowledge,
+        checkpointer: SqliteSaver,
     ) -> None:
         self.settings = settings
         self.store = store
         self.graph = graph
         self.knowledge = knowledge
+        self.checkpointer = checkpointer
 
 
 @contextmanager
@@ -226,19 +242,27 @@ def open_app(settings: Settings) -> Iterator[App]:
     client = lazy_clickhouse(settings)
     try:
         with (
+            ExitStack() as stack,
             open_knowledge(settings) as knowledge,
             closing(
                 sqlite3.connect(settings.case_state_dir / CHECKPOINTS_FILE, check_same_thread=False)
             ) as conn,
         ):
-            store = make_store(settings)
+            store = make_store(settings, stack)
             observability = make_observability(settings)
             try:
                 investigator = make_investigator(
                     settings, client, make_provider(settings), knowledge.tools(), observability
                 )
-                graph = build_graph(store, investigator, SqliteSaver(conn), knowledge.remember)
-                yield App(settings=settings, store=store, graph=graph, knowledge=knowledge)
+                checkpointer = SqliteSaver(conn)
+                graph = build_graph(store, investigator, checkpointer, knowledge.remember)
+                yield App(
+                    settings=settings,
+                    store=store,
+                    graph=graph,
+                    knowledge=knowledge,
+                    checkpointer=checkpointer,
+                )
             finally:
                 observability.close()
     finally:

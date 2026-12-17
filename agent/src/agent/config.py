@@ -32,6 +32,15 @@ class Settings(BaseSettings):
     ollama_request_seconds: float = Field(default=600, gt=0)
     ch_connect_timeout_seconds: int = Field(default=5, gt=0)
     ch_send_receive_timeout_seconds: int = Field(default=10, gt=0)
+    case_store: Literal["fixtures", "api"] = "fixtures"
+    case_api_url: str = "http://localhost:8083"
+    case_api_timeout_seconds: float = Field(default=10, gt=0)
+    oidc_issuer: str = "http://localhost:8180/realms/antifraud"
+    agent_client_id: str = "antifraud-agent"
+    agent_client_secret: SecretStr | None = None
+    kafka_brokers: str = "localhost:9092"
+    agent_worker_group: str = "agent"
+    agent_worker_max_investigations: int = Field(default=10, ge=0)
     case_alerts_path: Path = REPO_ROOT / "generator" / "data" / "alerts.jsonl"
     case_state_dir: Path = REPO_ROOT / "agent" / "data" / "cases"
     agent_max_steps: int = Field(default=12, ge=1)
@@ -62,6 +71,12 @@ class Settings(BaseSettings):
         if parts.password is not None or "password=" in parts.query.lower():
             raise ValueError("URLs must not contain a password: set it in its own variable")
         return url
+
+    @model_validator(mode="after")
+    def require_agent_secret(self) -> Self:
+        if self.case_store == "api" and self.agent_client_secret is None:
+            raise ValueError("AGENT_CLIENT_SECRET is required when CASE_STORE=api")
+        return self
 
     @model_validator(mode="after")
     def require_anthropic_key(self) -> Self:
