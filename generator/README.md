@@ -29,6 +29,8 @@ From `generator/` the same command is `uv run generator [flags]` (or `uv run pyt
 
 Exit codes: 0 done, 1 ClickHouse error (one line on stderr, no traceback), 2 bad flags or settings.
 
+Exit codes: 0 done, 1 ClickHouse error, 2 bad flags or settings, 3 Kafka error (`--sink kafka`).
+
 ## Where the data goes
 
 - `antifraud.payments`: every payment, the table the agent queries.
