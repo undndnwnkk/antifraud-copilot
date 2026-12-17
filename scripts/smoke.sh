@@ -28,6 +28,9 @@ CLICKHOUSE_USER="${CLICKHOUSE_USER:-default}"
 : "${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD in $ENV_FILE}"
 : "${REDIS_PASSWORD:?set REDIS_PASSWORD in $ENV_FILE}"
 : "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in $ENV_FILE}"
+: "${AGENT_CLIENT_SECRET:?set AGENT_CLIENT_SECRET in $ENV_FILE}"
+REALM_URL="http://127.0.0.1:$KEYCLOAK_PORT/realms/antifraud"
+AGENT_TOKEN=""
 
 RUN_ID="$(date +%s)-$$"
 TOPIC="smoke-$RUN_ID"
@@ -153,10 +156,14 @@ check_postgres() {
 }
 
 check_keycloak() {
-  local code
+  local code body
   code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time "$TIMEOUT" \
-    "http://127.0.0.1:$KEYCLOAK_PORT/realms/master/.well-known/openid-configuration")" || return 1
-  [[ "$code" == "200" ]] || { echo "HTTP $code, expected 200"; return 1; }
+    "$REALM_URL/.well-known/openid-configuration")" || return 1
+  [[ "$code" == "200" ]] || { echo "realm antifraud: HTTP $code, expected 200"; return 1; }
+  body="$(printf '%s' "$AGENT_CLIENT_SECRET" | curl -sS --max-time "$TIMEOUT" -d grant_type=client_credentials \
+    -d client_id=antifraud-agent --data-urlencode "client_secret@-" "$REALM_URL/protocol/openid-connect/token")" || return 1
+  AGENT_TOKEN="$(sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p' <<<"$body")"
+  [[ -n "$AGENT_TOKEN" ]] || { echo "no token for antifraud-agent: ${body:0:200}"; return 1; }
 }
 
 check_gateway() {
@@ -174,16 +181,23 @@ check_gateway() {
     [[ "$code" == "200" ]] && break
     sleep 0.2
   done
+  [[ "$code" == "200" ]] || { stop_gateway; echo "GET $url: HTTP ${code:-none}, expected 200"; return 1; }
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$GATEWAY_PORT/api/cases")" || true
+  [[ "$code" == "401" ]] || { stop_gateway; echo "GET /api/cases without a token: HTTP $code, expected 401"; return 1; }
+  if [[ -n "$AGENT_TOKEN" ]]; then
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H "Authorization: Bearer $AGENT_TOKEN" \
+      "http://127.0.0.1:$GATEWAY_PORT/api/cases")" || true
+    [[ "$code" == "403" ]] || { stop_gateway; echo "GET /api/cases as the agent: HTTP $code, expected 403"; return 1; }
+  fi
   stop_gateway
-  [[ "$code" == "200" ]] || { echo "GET $url: HTTP ${code:-none}, expected 200"; return 1; }
 }
 
 check "Kafka" check_kafka
 check "ClickHouse" check_clickhouse
 check "Redis" check_redis
 check "Postgres" check_postgres
-check "Keycloak" check_keycloak
-check "Go gateway" check_gateway
+check "Keycloak realm antifraud" check_keycloak
+check "Go gateway (JWT)" check_gateway
 
 if ((FAILED)); then
   echo "smoke: FAILED"

@@ -1,0 +1,21 @@
+<clickhouse>
+    <profiles>
+        <ingest_profile>
+            <max_execution_time>30</max_execution_time>
+            <max_memory_usage>1000000000</max_memory_usage>
+        </ingest_profile>
+    </profiles>
+
+    <users>
+        <ingest>
+            <password from_env="CH_INGEST_PASSWORD"/>
+            <profile>ingest_profile</profile>
+            <networks>
+                <ip>::/0</ip>
+            </networks>
+            <grants>
+                <query>GRANT SELECT, INSERT ON antifraud.payments</query>
+            </grants>
+        </ingest>
+    </users>
+</clickhouse>

@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 dependencies = [
     "anthropic>=2.20.0",
     "clickhouse-connect>=1.14.0",
+    "confluent-kafka>=2.16.2",
     "httpx>=0.29.0",
     "langchain-core>=1.9.5",
     "langfuse>=5.3.0",

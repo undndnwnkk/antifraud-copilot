@@ -77,7 +77,12 @@ class Stored(NamedTuple):
 
 
 class Sink(Protocol):
-    def write(self, payments: Sequence[Payment], labels: Sequence[FraudLabel]) -> Stored | None: ...
+    def write(
+        self,
+        payments: Sequence[Payment],
+        labels: Sequence[FraudLabel],
+        timezones: Mapping[UUID, str],
+    ) -> Stored | None: ...
 
 
 class ClickHouseSink:
@@ -89,7 +94,12 @@ class ClickHouseSink:
     def connect(cls, settings: "ClickHouseSettings") -> Self:
         return cls(get_clickhouse_client(settings), settings.truth_database)
 
-    def write(self, payments: Sequence[Payment], labels: Sequence[FraudLabel]) -> Stored:
+    def write(
+        self,
+        payments: Sequence[Payment],
+        labels: Sequence[FraudLabel],
+        timezones: Mapping[UUID, str],
+    ) -> Stored:
         replace_dataset(self._client, payments, labels, self._truth_database)
         return Stored(
             count_rows(self._client, PAYMENTS_TABLE),
@@ -116,7 +126,12 @@ class DryRunSink:
         self.payments: list[Payment] = []
         self.labels: list[FraudLabel] = []
 
-    def write(self, payments: Sequence[Payment], labels: Sequence[FraudLabel]) -> Stored | None:
+    def write(
+        self,
+        payments: Sequence[Payment],
+        labels: Sequence[FraudLabel],
+        timezones: Mapping[UUID, str],
+    ) -> Stored | None:
         self.payments = list(payments)
         self.labels = list(labels)
         return None

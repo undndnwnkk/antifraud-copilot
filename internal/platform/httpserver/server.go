@@ -12,6 +12,8 @@ import (
 
 const (
 	readHeaderTimeout = 5 * time.Second
+	readTimeout       = 60 * time.Second
+	idleTimeout       = 120 * time.Second
 	shutdownTimeout   = 10 * time.Second
 )
 
@@ -28,6 +30,8 @@ func Serve(ctx context.Context, ln net.Listener, handler http.Handler, log *slog
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		IdleTimeout:       idleTimeout,
 	}
 
 	errCh := make(chan error, 1)

@@ -265,7 +265,7 @@ def test_describe_error_keeps_one_line(err: DatabaseError, expected: str) -> Non
 def test_dry_run_sink_keeps_dataset_and_stores_nothing() -> None:
     sink = DryRunSink()
     payments, labels = [make_payment()], [make_label()]
-    assert sink.write(payments, labels) is None
+    assert sink.write(payments, labels, {}) is None
     assert (sink.payments, sink.labels) == (payments, labels)
 
 

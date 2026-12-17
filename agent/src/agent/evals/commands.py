@@ -9,7 +9,7 @@ import clickhouse_connect
 from pydantic import BaseModel, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from agent.app import Knowledge, connect_clickhouse, make_store
+from agent.app import Knowledge, connect_clickhouse
 from agent.config import REPO_ROOT, Settings
 from agent.evals.dataset import (
     CASES_PATH,
@@ -36,6 +36,7 @@ from agent.loop import Budget
 from agent.observability.setup import make_observability
 from agent.pricing import format_usd
 from agent.rag.store import CaseHit, PolicyHit
+from agent.store import FixtureCaseStore
 from agent.tools.base import Tool
 from agent.tools.catalog import CATALOG, BoundSqlTool
 from agent.tools.knowledge import SearchPoliciesTool
@@ -153,7 +154,11 @@ def cmd_eval_build(args: argparse.Namespace, out: TextIO) -> int:
     finally:
         owner.close()
     cases = build_eval_set(
-        all_cases(make_store(settings)), labels, args.per_scenario, args.legit, args.seed
+        all_cases(FixtureCaseStore(settings.case_alerts_path, settings.case_state_dir)),
+        labels,
+        args.per_scenario,
+        args.legit,
+        args.seed,
     )
     write_eval_set(cases)
     fraud = sum(case.label == "fraud" for case in cases)

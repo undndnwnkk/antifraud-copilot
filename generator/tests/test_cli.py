@@ -2,8 +2,9 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from clickhouse_connect.driver.exceptions import DatabaseError
@@ -56,6 +57,7 @@ DATASET_DIGEST = """
 import hashlib
 import sys
 from pathlib import Path
+from uuid import UUID
 
 from generator.cli import RunConfig, run
 from generator.sink import DryRunSink
@@ -124,7 +126,12 @@ def test_alerts_written_where_asked(tmp_path: Path) -> None:
 
 
 class FailingSink:
-    def write(self, payments: Sequence[Payment], labels: Sequence[FraudLabel]) -> Stored | None:
+    def write(
+        self,
+        payments: Sequence[Payment],
+        labels: Sequence[FraudLabel],
+        timezones: Mapping[UUID, str],
+    ) -> Stored | None:
         raise DatabaseError("sink is down")
 
 

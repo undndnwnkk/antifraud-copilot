@@ -18,6 +18,7 @@ GOOSE                 := $(TOOLS_DIR)/goose-$(GOOSE_VERSION)
 MIGRATIONS_DIR ?= migrations/clickhouse
 GOOSE_TABLE    ?= default.goose_db_version
 KNOWLEDGE_MIGRATIONS_DIR ?= migrations/knowledge
+CASES_MIGRATIONS_DIR ?= migrations/cases
 
 PY_DIRS  ?= generator agent
 GEN_ARGS ?=
@@ -37,7 +38,8 @@ endef
 .PHONY: help build test lint lint-fix fmt tidy up down ps logs smoke clean clean-bin \
 	py-lint py-test py-test-integration py-test-llm py-fmt gen migrate migrate-clickhouse migrate-status \
 	migrate-create migrate-down migrate-knowledge migrate-knowledge-status migrate-knowledge-down \
-	knowledge-db index-knowledge obs-up obs-down obs-ps eval-replay
+	knowledge-db index-knowledge obs-up obs-down obs-ps eval-replay topics \
+	cases-db migrate-cases migrate-cases-status migrate-cases-down test-integration worker
 
 help: ## Show this help
 	@echo "Usage: make <target>"
@@ -61,6 +63,9 @@ run-%: ## Run a service locally, e.g. make run-scoring
 
 test: ## Run unit tests (extra flags via GOTESTARGS="-race -v")
 	$(GO) test $(GOTESTARGS) ./...
+
+test-integration: ## Run Go integration tests against running infra, needs make up and make migrate
+	$(GO) test -tags integration $(GOTESTARGS) ./...
 
 lint: $(GOLANGCI_LINT) ## Run golangci-lint
 	$(GOLANGCI_LINT) run ./...
@@ -94,7 +99,7 @@ GOOSE_CH = set -a && . "$(abspath $(ENV_FILE))" && \
 	GOOSE_TABLE="$(GOOSE_TABLE)" && set +a && \
 	$(GOOSE) -env=none -dir $(MIGRATIONS_DIR)
 
-migrate: migrate-clickhouse migrate-knowledge ## Apply all pending migrations (ClickHouse and knowledge), needs make up
+migrate: migrate-clickhouse migrate-knowledge migrate-cases ## Apply all pending migrations (ClickHouse, knowledge, cases), needs make up
 
 migrate-clickhouse: $(ENV_FILE) $(GOOSE) ## Apply pending ClickHouse migrations, needs make up
 	$(GOOSE_CH) up
@@ -129,6 +134,25 @@ migrate-knowledge-status: $(ENV_FILE) $(GOOSE) ## Show applied knowledge migrati
 migrate-knowledge-down: $(ENV_FILE) $(GOOSE) ## Roll back the last knowledge migration
 	$(GOOSE_PG) down
 
+GOOSE_CASES = set -a && . "$(abspath $(ENV_FILE))" && \
+	CASE_API_DB_USER="$${CASE_API_DB_USER:-case_api}" && \
+	GOOSE_DRIVER=postgres && \
+	GOOSE_DBSTRING="postgres://$${POSTGRES_USER:-antifraud}:$${POSTGRES_PASSWORD}@localhost:$${POSTGRES_PORT:-5432}/$${POSTGRES_DB:-cases}?sslmode=disable" && \
+	set +a && \
+	$(GOOSE) -env=none -dir $(CASES_MIGRATIONS_DIR)
+
+cases-db: $(ENV_FILE) ## Create the case-api database role in a running Postgres (safe to rerun)
+	$(COMPOSE) exec -T postgres bash /docker-entrypoint-initdb.d/03-create-case-api-role.sh
+
+migrate-cases: $(ENV_FILE) $(GOOSE) ## Apply pending case-api (Postgres cases) migrations, needs make up
+	$(GOOSE_CASES) up
+
+migrate-cases-status: $(ENV_FILE) $(GOOSE) ## Show applied case-api migrations
+	$(GOOSE_CASES) status
+
+migrate-cases-down: $(ENV_FILE) $(GOOSE) ## Roll back the last case-api migration
+	$(GOOSE_CASES) down
+
 index-knowledge: $(ENV_FILE) ## Embed agent/knowledge/*.md into pgvector, needs make up, migrate and ollama with bge-m3
 	uv run --directory agent agent index-knowledge
 
@@ -156,7 +180,7 @@ py-test-integration: $(GOOSE) ## Run Python integration tests, needs make up, ma
 py-test-llm: $(ENV_FILE) ## Run the agent end to end against the real LLM (costs money), needs make up migrate gen
 	uv run --directory agent pytest -m llm
 
-gen: $(ENV_FILE) ## Generate payments into ClickHouse, needs make up; flags: GEN_ARGS="--seed 7"
+gen: $(ENV_FILE) ## Generate payments into ClickHouse, needs make up; through Kafka: GEN_ARGS="--sink kafka"
 	uv run --directory generator generator $(GEN_ARGS)
 
 py-fmt: ## Format Python and apply ruff auto-fixes in every project
@@ -170,8 +194,19 @@ $(ENV_FILE):
 	@echo "error: $(ENV_FILE) not found; create it: cp .env.example $(ENV_FILE)" >&2
 	@exit 1
 
-up: $(ENV_FILE) ## Start infra (kafka, clickhouse, redis, postgres, keycloak) and wait until healthy
+up: $(ENV_FILE) ## Start infra (kafka, clickhouse, redis, postgres, keycloak), wait until healthy, create topics
 	$(COMPOSE) up -d --wait
+	@$(MAKE) --no-print-directory topics
+
+KAFKA_TOPICS ?= payments:6 payments.dlq:1 alerts:3 alerts.dlq:1 case-events:3
+
+topics: $(ENV_FILE) ## Create the Kafka topics the services use (safe to rerun), needs make up
+	@for spec in $(KAFKA_TOPICS); do \
+		name="$${spec%:*}"; partitions="$${spec#*:}"; \
+		$(COMPOSE) exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:29092 \
+			--create --if-not-exists --topic "$$name" --partitions "$$partitions" --replication-factor 1 \
+			>/dev/null && echo "topic $$name: $$partitions partitions"; \
+	done
 
 obs-up: $(ENV_FILE) ## Start Prometheus, Pushgateway, Grafana (:3001) and Langfuse (:3000), memory limits add up to 4 GB
 	$(OBS_COMPOSE) up -d --wait
@@ -181,6 +216,9 @@ obs-down: $(ENV_FILE) ## Stop the observability stack, keep its volumes
 
 obs-ps: $(ENV_FILE) ## Show observability containers
 	$(OBS_COMPOSE) ps
+
+worker: $(ENV_FILE) ## Run the agent worker: investigations requested in case-api (costs LLM tokens), needs case-api
+	uv run --directory agent agent worker
 
 eval-replay: ## Replay the recorded agent eval run without any service or API key
 	uv run --directory agent agent eval-replay evals/runs/claude-opus-5-5.json
