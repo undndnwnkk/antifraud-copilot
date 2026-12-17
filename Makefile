@@ -25,6 +25,7 @@ GEN_ARGS ?=
 COMPOSE_FILE ?= deploy/compose/docker-compose.yml
 ENV_FILE     ?= .env
 COMPOSE      := docker compose --env-file $(ENV_FILE) -f $(COMPOSE_FILE)
+OBS_COMPOSE  := docker compose --env-file $(ENV_FILE) -f deploy/compose/observability.yml
 
 define require_service
 	@test -d "$(CMD_DIR)/$(1)" || { \
@@ -36,7 +37,7 @@ endef
 .PHONY: help build test lint lint-fix fmt tidy up down ps logs smoke clean clean-bin \
 	py-lint py-test py-test-integration py-test-llm py-fmt gen migrate migrate-clickhouse migrate-status \
 	migrate-create migrate-down migrate-knowledge migrate-knowledge-status migrate-knowledge-down \
-	knowledge-db index-knowledge
+	knowledge-db index-knowledge obs-up obs-down obs-ps eval-replay
 
 help: ## Show this help
 	@echo "Usage: make <target>"
@@ -171,6 +172,18 @@ $(ENV_FILE):
 
 up: $(ENV_FILE) ## Start infra (kafka, clickhouse, redis, postgres, keycloak) and wait until healthy
 	$(COMPOSE) up -d --wait
+
+obs-up: $(ENV_FILE) ## Start Prometheus, Pushgateway, Grafana (:3001) and Langfuse (:3000), about 3 GB of RAM
+	$(OBS_COMPOSE) up -d --wait
+
+obs-down: $(ENV_FILE) ## Stop the observability stack, keep its volumes
+	$(OBS_COMPOSE) down
+
+obs-ps: $(ENV_FILE) ## Show observability containers
+	$(OBS_COMPOSE) ps
+
+eval-replay: ## Replay the recorded agent eval run without any service or API key
+	uv run --directory agent agent eval-replay evals/runs/claude-opus-5-5.json
 
 down: $(ENV_FILE) ## Stop infra, keep data volumes
 	$(COMPOSE) down
