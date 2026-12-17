@@ -51,7 +51,8 @@ endef
 	migrate-create migrate-down migrate-knowledge migrate-knowledge-status migrate-knowledge-down \
 	knowledge-db index-knowledge obs-up obs-down obs-ps eval-replay topics \
 	cases-db migrate-cases migrate-cases-status migrate-cases-down test-integration worker \
-	ui-install ui-dev ui-lint ui-test ui-build k8s-tools images
+	ui-install ui-dev ui-lint ui-test ui-build k8s-tools images \
+	kind-up kind-load k8s-secrets helm-deploy kind-deploy kind-down helm-lint tf-check
 
 help: ## Show this help
 	@echo "Usage: make <target>"
@@ -278,6 +279,46 @@ image-ui: ## Build the analyst UI image (nginx)
 image-%: ## Build one Go service image, e.g. make image-gateway
 	$(call require_service,$*)
 	docker build -f deploy/docker/go.Dockerfile --build-arg SERVICE=$* -t $(IMAGE_PREFIX)/$*:$(IMAGE_TAG) .
+
+KIND_CLUSTER   ?= antifraud
+K8S_NAMESPACE  ?= antifraud
+HELM_RELEASE   ?= antifraud
+HELM_CHART     := deploy/helm/antifraud
+TF_DIR         := deploy/terraform
+KUBECTX        := --context kind-$(KIND_CLUSTER)
+K8S_SECRET_KEYS := CH_INGEST_PASSWORD REDIS_PASSWORD CASE_API_DB_PASSWORD CH_AGENT_PASSWORD ANTHROPIC_API_KEY \
+	AGENT_CLIENT_SECRET KNOWLEDGE_RO_PASSWORD KNOWLEDGE_MEMORY_PASSWORD
+
+kind-up: $(TERRAFORM) ## Create the kind cluster and namespace with Terraform, joined to the compose network; needs make up
+	$(TERRAFORM) -chdir=$(TF_DIR) init -input=false
+	$(TERRAFORM) -chdir=$(TF_DIR) apply -input=false -auto-approve -var cluster_name=$(KIND_CLUSTER) -var namespace=$(K8S_NAMESPACE)
+
+kind-load: $(KIND) ## Load the service images into the kind cluster
+	@for image in $(IMAGES); do $(KIND) load docker-image --name $(KIND_CLUSTER) $$image:$(IMAGE_TAG); done
+
+k8s-secrets: $(ENV_FILE) $(KUBECTL) ## Create the services' Secret in the cluster from .env (only the keys they use)
+	@set -a && . "$(abspath $(ENV_FILE))" && set +a && \
+	args="" && for key in $(K8S_SECRET_KEYS); do args="$$args --from-literal=$$key=$${!key}"; done && \
+	$(KUBECTL) $(KUBECTX) -n $(K8S_NAMESPACE) create secret generic antifraud-secrets $$args --dry-run=client -o yaml | \
+	$(KUBECTL) $(KUBECTX) -n $(K8S_NAMESPACE) apply -f - >/dev/null && echo "secret antifraud-secrets: $(words $(K8S_SECRET_KEYS)) keys"
+
+helm-deploy: $(HELM) ## Install or upgrade the chart in the kind cluster; extra flags: HELM_ARGS="--set services.agent.replicas=1"
+	$(HELM) upgrade --install $(HELM_RELEASE) $(HELM_CHART) --kube-context kind-$(KIND_CLUSTER) -n $(K8S_NAMESPACE) \
+		--set image.tag=$(IMAGE_TAG) --wait --timeout 5m $(HELM_ARGS)
+
+kind-deploy: images kind-up kind-load k8s-secrets helm-deploy ## Everything: build images, create the cluster, load, secret, deploy
+
+kind-down: $(TERRAFORM) ## Delete the kind cluster
+	$(TERRAFORM) -chdir=$(TF_DIR) destroy -input=false -auto-approve -var cluster_name=$(KIND_CLUSTER) -var namespace=$(K8S_NAMESPACE)
+
+helm-lint: $(HELM) ## Lint and render the Helm chart
+	$(HELM) lint $(HELM_CHART)
+	$(HELM) template $(HELM_RELEASE) $(HELM_CHART) --set services.agent.replicas=1 >/dev/null
+
+tf-check: $(TERRAFORM) ## Check Terraform formatting and validate the configuration
+	$(TERRAFORM) -chdir=$(TF_DIR) fmt -check -recursive
+	$(TERRAFORM) -chdir=$(TF_DIR) init -input=false -backend=false >/dev/null
+	$(TERRAFORM) -chdir=$(TF_DIR) validate
 
 UI_DIR := ui
 
