@@ -39,6 +39,8 @@ make gen                   # generate payments into ClickHouse, needs make up; G
 make migrate               # apply pending ClickHouse and knowledge migrations, needs make up; make migrate-status / migrate-down (ClickHouse), migrate-knowledge-status / migrate-knowledge-down
 make knowledge-db          # create the knowledge database and roles in an existing Postgres volume (safe to rerun)
 make index-knowledge       # embed agent/knowledge/*.md into pgvector; needs ollama serve and ollama pull bge-m3
+make eval-replay           # replay the recorded agent eval run, no services; live runs: agent eval-run (see agent/README.md)
+make obs-up                # Prometheus, Pushgateway, Grafana :3001, Langfuse :3000 (~3 GB RAM); make obs-down
 make migrate-create NAME=add_merchants   # new goose SQL migration in migrations/clickhouse/
 ```
 
@@ -77,6 +79,12 @@ make migrate-create NAME=add_merchants   # new goose SQL migration in migrations
 - **Embeddings.** `bge-m3` through a local Ollama, 1024 dimensions; the column is `vector(1024)`, so changing the model means a new migration and a full reindex. Integration tests need Ollama running with the model pulled.
 - **Case memory** holds only analyst-decided cases (dossier summary + decision); searches exclude the current client. Never put `antifraud_truth` labels there: evals would leak answers into the agent's context.
 - **Evidence.** Knowledge results carry `source = "knowledge"`; a dossier must cite at least one result with the client's own data.
+
+## Evals
+
+- `agent/evals/cases.jsonl` is built from ground truth by `agent eval-build`, which reads `antifraud_truth` with the owner credentials; the agent never does. Rebuild it only together with new recordings.
+- Recordings in `agent/evals/runs/` are replayed by a unit test and by CI; after changing the loop, tools, prompt or dossier rules, re-record (costs API money for Claude) or expect the replay to fail where behaviour changed.
+- Live runs against Claude cost money: ask before `agent eval-run --provider anthropic` or `make py-test-llm`.
 
 ## Never
 
