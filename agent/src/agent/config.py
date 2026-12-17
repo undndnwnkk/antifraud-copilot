@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr | None = None
     llm_timeout_seconds: float = Field(default=60, gt=0)
     llm_max_retries: int = Field(default=2, ge=0)
+    llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     ch_connect_timeout_seconds: int = Field(default=5, gt=0)
     ch_send_receive_timeout_seconds: int = Field(default=10, gt=0)
 

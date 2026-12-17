@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any, Literal, cast
 
@@ -14,7 +15,7 @@ from agent.llm.anthropic import (
     to_anthropic_messages,
     to_anthropic_tool,
 )
-from agent.llm.base import Message, ToolCall, ToolSpec
+from agent.llm.base import Completed, Message, TextDelta, ToolCall, ToolCallStarted, ToolSpec, Usage
 from agent.llm.factory import make_provider
 
 THINKING = {"type": "thinking", "thinking": "", "signature": "sig"}
@@ -43,7 +44,12 @@ def reply(content: list[dict[str, Any]], stop_reason: str) -> BetaMessage:
             "content": content,
             "stop_reason": stop_reason,
             "stop_sequence": None,
-            "usage": {"input_tokens": 10, "output_tokens": 5},
+            "usage": {
+                "input_tokens": 10,
+                "output_tokens": 5,
+                "cache_read_input_tokens": 300,
+                "cache_creation_input_tokens": 40,
+            },
         }
     )
 
@@ -176,6 +182,24 @@ def test_unsupported_stop_reason_fails(anthropic_reason: str | None) -> None:
         anthropic_stop_reason_convert(anthropic_reason)
 
 
+class FakeStream:
+    def __init__(self, events: list[Any], final: BetaMessage) -> None:
+        self._events = events
+        self._final = final
+
+    def __enter__(self) -> "FakeStream":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self._events)
+
+    def get_final_message(self) -> BetaMessage:
+        return self._final
+
+
 class FakeMessages:
     def __init__(self) -> None:
         self.requests: list[dict[str, Any]] = []
@@ -183,6 +207,20 @@ class FakeMessages:
     def create(self, **request: Any) -> BetaMessage:
         self.requests.append(request)
         return reply([{"type": "text", "text": "ok"}], "end_turn")
+
+    def stream(self, **request: Any) -> FakeStream:
+        self.requests.append(request)
+        events = [
+            SimpleNamespace(type="text", text="Checking "),
+            SimpleNamespace(type="text", text="velocity."),
+            SimpleNamespace(
+                type="content_block_start",
+                content_block=SimpleNamespace(type="tool_use", id="toolu_1", name="velocity"),
+            ),
+            SimpleNamespace(type="content_block_start", content_block=SimpleNamespace(type="text")),
+        ]
+        final = reply([{"type": "text", "text": "Checking velocity."}, TOOL_USE], "tool_use")
+        return FakeStream(events, final)
 
 
 def fake_provider() -> tuple[AnthropicProvider, FakeMessages]:
@@ -207,3 +245,69 @@ def test_complete_omits_empty_system_prompt() -> None:
     provider, sent = fake_provider()
     provider.complete("", [Message(role="user", text="hi")], [])
     assert sent.requests[0]["system"] is omit
+
+
+def test_complete_asks_for_effort_and_prompt_caching() -> None:
+    provider, sent = fake_provider()
+    provider.complete("system", [Message(role="user", text="hi")], [])
+    (request,) = sent.requests
+    assert request["output_config"] == {"effort": "medium"}
+    assert request["cache_control"] == {"type": "ephemeral"}
+    assert request["fallbacks"] == "default"
+
+
+def test_factory_passes_effort() -> None:
+    high = settings("anthropic", "sk-ant-test").model_copy(update={"llm_effort": "high"})
+    provider = make_provider(high)
+    assert isinstance(provider, AnthropicProvider)
+    assert provider._effort == "high"
+
+
+def test_reply_carries_usage_and_model() -> None:
+    response = from_anthropic(reply([{"type": "text", "text": "ok"}], "end_turn"))
+    assert response.model == "claude-opus-5-5"
+    assert response.usage == Usage(
+        input_tokens=10, output_tokens=5, cache_read_tokens=300, cache_write_tokens=40
+    )
+
+
+def test_usage_adds_up() -> None:
+    one = Usage(input_tokens=1, output_tokens=2, cache_read_tokens=3, cache_write_tokens=4)
+    assert one + one == Usage(
+        input_tokens=2, output_tokens=4, cache_read_tokens=6, cache_write_tokens=8
+    )
+
+
+def test_failed_tool_result_is_marked_as_error() -> None:
+    history = [
+        Message(role="assistant", tool_calls=[ToolCall(id="a", name="velocity", arguments={})]),
+        Message(role="tool", tool_call_id="a", text="invalid arguments", is_error=True),
+    ]
+    assert to_anthropic_messages(history)[1] == {
+        "role": "user",
+        "content": [
+            {
+                "type": "tool_result",
+                "tool_use_id": "a",
+                "content": "invalid arguments",
+                "is_error": True,
+            }
+        ],
+    }
+
+
+def test_stream_yields_text_tool_calls_and_final_response() -> None:
+    provider, sent = fake_provider()
+    events = list(provider.stream("system", [Message(role="user", text="hi")], []))
+    assert events[:3] == [
+        TextDelta(text="Checking "),
+        TextDelta(text="velocity."),
+        ToolCallStarted(id="toolu_1", name="velocity"),
+    ]
+    (last,) = events[3:]
+    assert isinstance(last, Completed)
+    assert last.response.stop_reason == "tool_use"
+    assert last.response.tool_calls == [
+        ToolCall(id="toolu_1", name="velocity", arguments={"minutes": 30})
+    ]
+    assert sent.requests[0]["output_config"] == {"effort": "medium"}

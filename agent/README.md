@@ -16,7 +16,10 @@ The Anthropic provider sends requests with server-side refusal fallbacks
 (`fallbacks="default"`): if the model declines for policy reasons, the API reruns the request on a
 fallback model in the same call; a refusal that remains comes back as `stop_reason="refusal"`.
 `provider_state` keeps the reply's content blocks, thinking included, so the assistant turn goes back
-to the API unchanged, as it requires.
+to the API unchanged, as it requires. Requests set `effort` from `LLM_EFFORT` and ask for automatic
+prompt caching, so the system prompt, tools and earlier turns of a tool loop are read from the cache.
+`stream()` yields text deltas and started tool calls as they arrive, then the whole `Response` with
+token `usage`. A failed tool result goes back with `is_error`.
 
 ## Settings
 
@@ -30,6 +33,7 @@ to the API unchanged, as it requires.
 | `ANTHROPIC_API_KEY` | with `anthropic` | API key |
 | `LLM_TIMEOUT_SECONDS` | no, 60 | timeout of one LLM request |
 | `LLM_MAX_RETRIES` | no, 2 | SDK retries; a step waits at most timeout × (retries + 1) |
+| `LLM_EFFORT` | no, `medium` | reasoning effort: `low`, `medium`, `high`, `xhigh`, `max` |
 | `CH_CONNECT_TIMEOUT_SECONDS` | no, 5 | ClickHouse connect timeout |
 | `CH_SEND_RECEIVE_TIMEOUT_SECONDS` | no, 10 | ClickHouse read timeout; the server stops queries at 5 s |
 

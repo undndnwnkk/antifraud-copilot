@@ -1,4 +1,5 @@
-from typing import cast
+from collections.abc import Iterator
+from typing import Literal, cast
 
 from anthropic import Anthropic, omit
 from anthropic.types.beta import (
@@ -7,12 +8,27 @@ from anthropic.types.beta import (
     BetaMessageParam,
     BetaToolParam,
     BetaToolResultBlockParam,
+    BetaUsage,
 )
 
-from agent.llm.base import Message, Response, StopReason, ToolCall, ToolSpec
+from agent.llm.base import (
+    Completed,
+    Message,
+    Response,
+    StopReason,
+    StreamEvent,
+    TextDelta,
+    ToolCall,
+    ToolCallStarted,
+    ToolSpec,
+    Usage,
+)
 
 MAX_TOKENS = 16_000
+STREAM_MAX_TOKENS = 32_000
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+type Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
 
 def to_anthropic_messages(messages: list[Message]) -> list[BetaMessageParam]:
@@ -39,6 +55,8 @@ def to_anthropic_messages(messages: list[Message]) -> list[BetaMessageParam]:
                     "tool_use_id": message.tool_call_id,
                     "content": message.text,
                 }
+                if message.is_error:
+                    tool_result["is_error"] = True
                 pending.append(tool_result)
 
     if pending:
@@ -77,6 +95,15 @@ def anthropic_stop_reason_convert(stop_reason: str | None) -> StopReason:
             raise ValueError(f"unsupported stop_reason from Anthropic: {stop_reason}")
 
 
+def from_anthropic_usage(usage: BetaUsage) -> Usage:
+    return Usage(
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+        cache_read_tokens=usage.cache_read_input_tokens or 0,
+        cache_write_tokens=usage.cache_creation_input_tokens or 0,
+    )
+
+
 def from_anthropic(reply: BetaMessage) -> Response:
     texts: list[str] = []
     tool_calls: list[ToolCall] = []
@@ -91,13 +118,16 @@ def from_anthropic(reply: BetaMessage) -> Response:
         text="".join(texts) or None,
         tool_calls=tool_calls,
         provider_state=[block.to_dict() for block in reply.content],
+        model=reply.model,
+        usage=from_anthropic_usage(reply.usage),
     )
 
 
 class AnthropicProvider:
-    def __init__(self, client: Anthropic, model_name: str) -> None:
+    def __init__(self, client: Anthropic, model_name: str, effort: Effort = "medium") -> None:
         self._client = client
         self._model = model_name
+        self._effort: Effort = effort
 
     def complete(self, system: str, messages: list[Message], tools: list[ToolSpec]) -> Response:
         reply = self._client.beta.messages.create(
@@ -106,7 +136,31 @@ class AnthropicProvider:
             system=system or omit,
             messages=to_anthropic_messages(messages),
             tools=[to_anthropic_tool(tool) for tool in tools] or omit,
+            output_config={"effort": self._effort},
+            cache_control={"type": "ephemeral"},
             betas=[FALLBACK_BETA],
             fallbacks="default",
         )
         return from_anthropic(reply)
+
+    def stream(
+        self, system: str, messages: list[Message], tools: list[ToolSpec]
+    ) -> Iterator[StreamEvent]:
+        with self._client.beta.messages.stream(
+            model=self._model,
+            max_tokens=STREAM_MAX_TOKENS,
+            system=system or omit,
+            messages=to_anthropic_messages(messages),
+            tools=[to_anthropic_tool(tool) for tool in tools] or omit,
+            output_config={"effort": self._effort},
+            cache_control={"type": "ephemeral"},
+            betas=[FALLBACK_BETA],
+            fallbacks="default",
+        ) as stream:
+            for event in stream:
+                if event.type == "text":
+                    yield TextDelta(text=event.text)
+                elif event.type == "content_block_start" and event.content_block.type == "tool_use":
+                    yield ToolCallStarted(id=event.content_block.id, name=event.content_block.name)
+            reply = stream.get_final_message()
+        yield Completed(response=from_anthropic(reply))

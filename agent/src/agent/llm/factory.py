@@ -18,7 +18,7 @@ def make_provider(settings: Settings) -> LLMProvider:
                 timeout=settings.llm_timeout_seconds,
                 max_retries=settings.llm_max_retries,
             )
-            return AnthropicProvider(client, settings.llm_model)
+            return AnthropicProvider(client, settings.llm_model, settings.llm_effort)
         case "ollama":
             return OllamaProvider(settings.llm_model)
         case _:
