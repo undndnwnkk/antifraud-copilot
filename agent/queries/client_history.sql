@@ -16,4 +16,4 @@ WHERE client_id = {client_id:UUID}
   AND ts > {at:DateTime64(3, 'UTC')} - INTERVAL {days:UInt16} DAY
   AND ts <= {at:DateTime64(3, 'UTC')}
 ORDER BY ts DESC
-LIMIT 1000
+LIMIT 201

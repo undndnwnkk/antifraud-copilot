@@ -22,4 +22,4 @@ FROM (
 )
 WHERE rn > 1 AND country != prev_country
 ORDER BY ts
-LIMIT 300
+LIMIT 301

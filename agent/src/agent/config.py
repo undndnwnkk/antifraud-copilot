@@ -1,0 +1,47 @@
+from pathlib import Path
+from typing import Literal, Self
+from urllib.parse import urlsplit
+
+from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=REPO_ROOT / ".env",
+        env_ignore_empty=True,
+        extra="ignore",
+        frozen=True,
+    )
+
+    ch_url: str
+    ch_agent_user: str
+    ch_agent_password: SecretStr
+    llm_provider: Literal["anthropic", "ollama"]
+    llm_model: str
+    anthropic_api_key: SecretStr | None = None
+    llm_timeout_seconds: float = Field(default=60, gt=0)
+    llm_max_retries: int = Field(default=2, ge=0)
+    llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    ch_connect_timeout_seconds: int = Field(default=5, gt=0)
+    ch_send_receive_timeout_seconds: int = Field(default=10, gt=0)
+    case_alerts_path: Path = REPO_ROOT / "generator" / "data" / "alerts.jsonl"
+    case_state_dir: Path = REPO_ROOT / "agent" / "data" / "cases"
+    agent_max_steps: int = Field(default=12, ge=1)
+    agent_max_tool_calls: int = Field(default=30, ge=1)
+    agent_max_seconds: float = Field(default=300, gt=0)
+
+    @field_validator("ch_url")
+    @classmethod
+    def reject_password_in_url(cls, url: str) -> str:
+        if urlsplit(url).password is not None:
+            raise ValueError("CH_URL must not contain a password: set CH_AGENT_PASSWORD")
+        return url
+
+    @model_validator(mode="after")
+    def require_anthropic_key(self) -> Self:
+        if self.llm_provider == "anthropic" and self.anthropic_api_key is None:
+            raise ValueError("ANTHROPIC_API_KEY is required when LLM_PROVIDER=anthropic")
+        return self

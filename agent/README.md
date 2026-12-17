@@ -1,0 +1,106 @@
+# agent
+
+AI agent that investigates antifraud cases. It reads ClickHouse as `agent_ro` through the
+query catalog in `queries/` and only suggests a decision: a human analyst decides.
+
+## Layout
+
+- `src/agent/config.py`: `Settings`, read from env and the repo root `.env`, whatever the current directory (pydantic-settings).
+- `src/agent/ch.py`: ClickHouse client for `agent_ro`.
+- `src/agent/llm/base.py`: `LLMProvider` protocol and its own types (`Message`, `ToolSpec`,
+  `ToolCall`, `Response`), so SDK types stay inside the providers.
+- `src/agent/llm/anthropic.py`: Claude via the Anthropic SDK; `llm/ollama.py` is a stub.
+- `src/agent/llm/factory.py`: `make_provider(settings)` picks the provider by `LLM_PROVIDER`.
+- `src/agent/tools/`: one tool per query in `queries/` (`catalog.py`), pydantic inputs and rows
+  (`models.py`), `Registry` that runs them for one case (`registry.py`).
+- `src/agent/loop.py`: the tool loop, `investigate(case, provider, registry)` returns an `Investigation`.
+- `src/agent/dossier.py`: `Dossier`, what the model submits at the end.
+- `src/agent/graph.py`: LangGraph graph `investigate → human_review → record_decision`.
+- `src/agent/store.py`: `CaseStore` and `FixtureCaseStore`, the case-api stub.
+- `src/agent/cli.py`: the `agent` command; `app.py` wires settings, ClickHouse, the LLM and the graph.
+
+## How an investigation works
+
+1. A case is an alert: client, payment, time, rule. `FixtureCaseStore` reads them from the
+   generator's `alerts.jsonl`; the real case-api replaces it in phase 6.
+2. `investigate` streams model turns. The model calls the tools; `Registry` validates the
+   arguments with pydantic and runs the SQL as `agent_ro`. `client_id` and the latest `at` come from
+   the case, so neither the model nor text inside the data can make it read another client or look
+   past the alert. Invalid arguments, ClickHouse errors and a spent call budget go back to the model
+   as error results; it fixes the call and goes on. Each successful result gets a ref (`E1`, `E2`, …)
+   and `truncated` when the query had more rows than the tool returns.
+3. The model ends with `submit_dossier`: recommendation (`likely_fraud`, `needs_review`,
+   `likely_legit`), scenario, risk score 0–100, summary, evidence. Each evidence item must cite the
+   ref of a real result, and every payment id it names must be in that result; otherwise the dossier
+   goes back to the model with the reason. There is no decision field.
+4. Limits: `AGENT_MAX_STEPS` model turns, `AGENT_MAX_TOOL_CALLS` tool calls, `AGENT_MAX_SECONDS`.
+   A refusal, a reply cut at `max_tokens`, a provider error or a spent budget end the investigation
+   as `failed`; the case still goes to the analyst.
+5. The graph stops in `human_review` with `interrupt` and resumes only with a valid analyst
+   `Decision`. The checkpointer is SQLite in `CASE_STATE_DIR`, so a review can wait across processes.
+   No code path decides on its own.
+
+## Run
+
+```bash
+uv run --directory agent agent cases --rule burst --limit 5
+uv run --directory agent agent investigate <case_id>      # streams the investigation, then waits
+uv run --directory agent agent decide <case_id> reject --analyst alice --comment "card stolen"
+uv run --directory agent agent show <case_id>             # case, investigation and decision as JSON
+```
+
+`approve` means the payment is legitimate, `reject` means fraud is confirmed.
+
+## MCP server
+
+`agent mcp` serves the same six tools over MCP on stdio (`src/agent/mcp_server.py`), for an analyst
+working in an MCP client such as Claude Code. There is no case here, so each call names `client_id`
+and `at` itself; everything else is the same: pydantic validation, `agent_ro`, the quota, errors as
+tool results. Settings come from the same `.env`. For Claude Code, in `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "antifraud": {"command": "uv", "args": ["run", "--directory", "agent", "agent", "mcp"]}
+  }
+}
+``` Needs `make up migrate
+gen` and `ANTHROPIC_API_KEY`.
+
+The Anthropic provider sends requests with server-side refusal fallbacks
+(`fallbacks="default"`): if the model declines for policy reasons, the API reruns the request on a
+fallback model in the same call; a refusal that remains comes back as `stop_reason="refusal"`.
+`provider_state` keeps the reply's content blocks, thinking included, so the assistant turn goes back
+to the API unchanged, as it requires. Requests set `effort` from `LLM_EFFORT` and ask for automatic
+prompt caching, so the system prompt, tools and earlier turns of a tool loop are read from the cache.
+`stream()` yields text deltas and started tool calls as they arrive, then the whole `Response` with
+token `usage`. A failed tool result goes back with `is_error`.
+
+## Settings
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `CH_URL` | yes | ClickHouse HTTP URL with the database, no password: `http://localhost:8123/antifraud` |
+| `CH_AGENT_USER` | yes | read-only ClickHouse user, `agent_ro` |
+| `CH_AGENT_PASSWORD` | yes | its password |
+| `LLM_PROVIDER` | yes | `anthropic` or `ollama` (not implemented yet) |
+| `LLM_MODEL` | yes | model id, e.g. `claude-opus-5-5` |
+| `ANTHROPIC_API_KEY` | with `anthropic` | API key |
+| `LLM_TIMEOUT_SECONDS` | no, 60 | timeout of one LLM request |
+| `LLM_MAX_RETRIES` | no, 2 | SDK retries; a step waits at most timeout × (retries + 1) |
+| `LLM_EFFORT` | no, `medium` | reasoning effort: `low`, `medium`, `high`, `xhigh`, `max` |
+| `CH_CONNECT_TIMEOUT_SECONDS` | no, 5 | ClickHouse connect timeout |
+| `CH_SEND_RECEIVE_TIMEOUT_SECONDS` | no, 10 | ClickHouse read timeout; the server stops queries at 5 s |
+| `CASE_ALERTS_PATH` | no, `generator/data/alerts.jsonl` | alerts that become cases in the fixture store |
+| `CASE_STATE_DIR` | no, `agent/data/cases` | where investigations and decisions are written |
+| `AGENT_MAX_STEPS` | no, 12 | model turns per investigation |
+| `AGENT_MAX_TOOL_CALLS` | no, 30 | tool calls per investigation |
+| `AGENT_MAX_SECONDS` | no, 300 | wall time per investigation |
+
+Secrets have no defaults, and empty values count as unset. `repr(settings)` masks them.
+
+## Develop
+
+From the repo root: `make py-lint py-test`, `make py-fmt`. `make py-test-integration` also runs
+`tests/test_agent_queries.py` against the live `antifraud` database, so it needs
+`make up migrate gen`.
