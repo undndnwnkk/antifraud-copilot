@@ -23,7 +23,11 @@ def make_provider(settings: Settings) -> LLMProvider:
         case "ollama":
             http = httpx.Client(base_url=settings.ollama_url, timeout=settings.llm_timeout_seconds)
             return OllamaProvider(
-                http, settings.llm_model, settings.ollama_num_ctx, settings.ollama_think
+                http,
+                settings.llm_model,
+                settings.ollama_num_ctx,
+                settings.ollama_think,
+                settings.ollama_num_thread,
             )
         case _:
             assert_never(settings.llm_provider)

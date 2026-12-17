@@ -35,7 +35,7 @@ def provider(handler: Any, sent: list[dict[str, Any]] | None = None) -> OllamaPr
         return result
 
     client = httpx.Client(base_url="http://ollama", transport=httpx.MockTransport(handle))
-    return OllamaProvider(client, "qwen3:8b", num_ctx=8192, think=False)
+    return OllamaProvider(client, "qwen3:8b", num_ctx=8192, think=False, num_thread=4)
 
 
 def test_history_maps_to_ollama_messages() -> None:
@@ -112,7 +112,7 @@ def test_stream_yields_text_tool_calls_and_usage() -> None:
     (request,) = sent
     assert request["stream"] is True
     assert request["think"] is False
-    assert request["options"] == {"num_ctx": 8192, "temperature": 0}
+    assert request["options"] == {"num_ctx": 8192, "temperature": 0, "num_thread": 4}
     assert request["tools"][0]["function"]["name"] == "velocity"
 
 

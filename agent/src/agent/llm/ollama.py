@@ -93,12 +93,24 @@ def stop_reason(done_reason: str | None, tool_calls: list[ToolCall]) -> StopReas
 
 class OllamaProvider:
     def __init__(
-        self, client: httpx.Client, model_name: str, num_ctx: int = 16_384, think: bool = True
+        self,
+        client: httpx.Client,
+        model_name: str,
+        num_ctx: int = 16_384,
+        think: bool = True,
+        num_thread: int | None = None,
     ) -> None:
         self._client = client
         self._model = model_name
         self._num_ctx = num_ctx
         self._think = think
+        self._num_thread = num_thread
+
+    def _options(self) -> dict[str, int]:
+        options = {"num_ctx": self._num_ctx, "temperature": 0}
+        if self._num_thread is not None:
+            options["num_thread"] = self._num_thread
+        return options
 
     def complete(self, system: str, messages: list[Message], tools: list[ToolSpec]) -> Response:
         for event in self.stream(system, messages, tools):
@@ -115,7 +127,7 @@ class OllamaProvider:
             "tools": [to_ollama_tool(tool) for tool in tools],
             "stream": True,
             "think": self._think,
-            "options": {"num_ctx": self._num_ctx, "temperature": 0},
+            "options": self._options(),
         }
         texts: list[str] = []
         calls: list[ToolCall] = []
