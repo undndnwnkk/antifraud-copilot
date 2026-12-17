@@ -16,6 +16,9 @@ dependencies = [
     "pydantic-settings>=2.16.4",
 ]
 
+[project.scripts]
+agent = "agent.cli:main"
+
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
 build-backend = "uv_build"

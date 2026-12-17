@@ -11,6 +11,46 @@ query catalog in `queries/` and only suggests a decision: a human analyst decide
   `ToolCall`, `Response`), so SDK types stay inside the providers.
 - `src/agent/llm/anthropic.py`: Claude via the Anthropic SDK; `llm/ollama.py` is a stub.
 - `src/agent/llm/factory.py`: `make_provider(settings)` picks the provider by `LLM_PROVIDER`.
+- `src/agent/tools/`: one tool per query in `queries/` (`catalog.py`), pydantic inputs and rows
+  (`models.py`), `Registry` that runs them for one case (`registry.py`).
+- `src/agent/loop.py`: the tool loop, `investigate(case, provider, registry)` returns an `Investigation`.
+- `src/agent/dossier.py`: `Dossier`, what the model submits at the end.
+- `src/agent/graph.py`: LangGraph graph `investigate → human_review → record_decision`.
+- `src/agent/store.py`: `CaseStore` and `FixtureCaseStore`, the case-api stub.
+- `src/agent/cli.py`: the `agent` command; `app.py` wires settings, ClickHouse, the LLM and the graph.
+
+## How an investigation works
+
+1. A case is an alert: client, payment, time, rule. `FixtureCaseStore` reads them from the
+   generator's `alerts.jsonl`; the real case-api replaces it in phase 6.
+2. `investigate` streams model turns. The model calls the tools; `Registry` validates the
+   arguments with pydantic and runs the SQL as `agent_ro`. `client_id` and the latest `at` come from
+   the case, so neither the model nor text inside the data can make it read another client or look
+   past the alert. Invalid arguments, ClickHouse errors and a spent call budget go back to the model
+   as error results; it fixes the call and goes on. Each successful result gets a ref (`E1`, `E2`, …)
+   and `truncated` when the query had more rows than the tool returns.
+3. The model ends with `submit_dossier`: recommendation (`likely_fraud`, `needs_review`,
+   `likely_legit`), scenario, risk score 0–100, summary, evidence. Each evidence item must cite the
+   ref of a real result, and every payment id it names must be in that result; otherwise the dossier
+   goes back to the model with the reason. There is no decision field.
+4. Limits: `AGENT_MAX_STEPS` model turns, `AGENT_MAX_TOOL_CALLS` tool calls, `AGENT_MAX_SECONDS`.
+   A refusal, a reply cut at `max_tokens`, a provider error or a spent budget end the investigation
+   as `failed`; the case still goes to the analyst.
+5. The graph stops in `human_review` with `interrupt` and resumes only with a valid analyst
+   `Decision`. The checkpointer is SQLite in `CASE_STATE_DIR`, so a review can wait across processes.
+   No code path decides on its own.
+
+## Run
+
+```bash
+uv run --directory agent agent cases --rule burst --limit 5
+uv run --directory agent agent investigate <case_id>      # streams the investigation, then waits
+uv run --directory agent agent decide <case_id> reject --analyst alice --comment "card stolen"
+uv run --directory agent agent show <case_id>             # case, investigation and decision as JSON
+```
+
+`approve` means the payment is legitimate, `reject` means fraud is confirmed. Needs `make up migrate
+gen` and `ANTHROPIC_API_KEY`.
 
 The Anthropic provider sends requests with server-side refusal fallbacks
 (`fallbacks="default"`): if the model declines for policy reasons, the API reruns the request on a
