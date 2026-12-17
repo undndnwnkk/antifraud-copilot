@@ -30,13 +30,21 @@ export function App({ manager }: { manager: UserManager }) {
 
   const api = useMemo(
     () =>
-      new Api(config.apiUrl, async () => {
-        const user = await manager.getUser();
-        if (!user || user.expired) {
-          throw new ApiError(401, "Your session ended. Sign in again.");
-        }
-        return user.access_token;
-      }),
+      new Api(
+        config.apiUrl,
+        async () => {
+          const user = await manager.getUser();
+          if (!user || user.expired) {
+            throw new ApiError(401, "Your session ended. Sign in again.");
+          }
+          return user.access_token;
+        },
+        undefined,
+        () => {
+          void manager.removeUser();
+          setState({ kind: "signed-out", error: "Your session ended. Sign in again." });
+        },
+      ),
     [manager],
   );
 
@@ -48,7 +56,11 @@ export function App({ manager }: { manager: UserManager }) {
       <div className="center login">
         <h1>Antifraud copilot</h1>
         <p className="muted">Case review for fraud analysts. The AI agent suggests; analysts decide.</p>
-        {state.error && <p className="error">{state.error}</p>}
+        {state.error && (
+          <p className="error" role="alert">
+            {state.error}
+          </p>
+        )}
         <button onClick={() => void manager.signinRedirect()}>Sign in with Keycloak</button>
       </div>
     );

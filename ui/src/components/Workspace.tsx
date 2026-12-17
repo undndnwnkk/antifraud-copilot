@@ -15,7 +15,7 @@ export function Workspace({ api, onSignOut }: { api: Api; onSignOut: () => void 
     api.me().then(setMe, (err: unknown) => setError(err instanceof ApiError ? err.message : String(err)));
   }, [api]);
 
-  const canDecide = me?.roles.includes("analyst") ?? false;
+  const canDecide = (me?.roles.includes("analyst") ?? false) && !(me?.roles.includes("agent") ?? false);
   return (
     <div className="app">
       <header className="topbar">
@@ -30,8 +30,12 @@ export function Workspace({ api, onSignOut }: { api: Api; onSignOut: () => void 
         </span>
       </header>
       <main>
-        {error && <p className="error">{error}</p>}
-        {me && (route.page === "case" ? <CaseView api={api} id={route.id} canDecide={canDecide} /> : <Queue api={api} />)}
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        {me && (route.page === "case" ? <CaseView key={route.id} api={api} id={route.id} canDecide={canDecide} /> : <Queue api={api} />)}
       </main>
     </div>
   );

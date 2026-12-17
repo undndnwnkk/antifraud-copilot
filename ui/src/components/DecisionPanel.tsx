@@ -85,6 +85,7 @@ export function DecisionPanel({ api, detail, canDecide, onChange }: Props) {
           <div className="actions">
             <button
               className={pending}
+              autoFocus
               disabled={busy}
               onClick={() => void run(() => api.decide(detail.id, pending, comment.trim()))}
             >
@@ -108,7 +109,7 @@ export function DecisionPanel({ api, detail, canDecide, onChange }: Props) {
             ? "Investigate again"
             : "Ask the agent to investigate"}
       </button>
-      {error && <p className="error">{error}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
     </aside>
   );
 }

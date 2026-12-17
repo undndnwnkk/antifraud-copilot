@@ -62,10 +62,10 @@ export function Queue({ api }: { api: Api }) {
           Refresh
         </button>
       </div>
-      {error && <p className="error">{error}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
       {cases === null && !error && <p className="muted">Loading…</p>}
       {cases !== null && cases.length === 0 && <p className="muted">No cases here.</p>}
-      {cases !== null && cases.length > 0 && (
+      {cases !== null && cases.length > 0 && !error && (
         <table className="cases">
           <thead>
             <tr>

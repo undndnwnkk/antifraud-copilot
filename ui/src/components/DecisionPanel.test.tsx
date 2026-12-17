@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "../api";
 import { detail, fakeApi } from "../test/fakes";
 import { DecisionPanel } from "./DecisionPanel";
 
@@ -36,7 +37,7 @@ describe("DecisionPanel", () => {
 
   it("shows a conflict from the server", async () => {
     const api = fakeApi({
-      decide: vi.fn(() => Promise.reject(Object.assign(new Error("case already decided"), { status: 409 }))),
+      decide: vi.fn(() => Promise.reject(new ApiError(409, "case already decided"))),
     });
     render(<DecisionPanel api={api} detail={detail()} canDecide onChange={vi.fn()} />);
     await userEvent.click(screen.getByRole("button", { name: "Approve" }));

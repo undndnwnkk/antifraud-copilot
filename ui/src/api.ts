@@ -22,14 +22,29 @@ export class Api {
   private readonly token: TokenSource;
   private readonly fetcher: typeof fetch;
 
-  constructor(baseUrl: string, token: TokenSource, fetcher: typeof fetch = fetch.bind(globalThis)) {
+  private readonly onUnauthorized: () => void;
+
+  constructor(
+    baseUrl: string,
+    token: TokenSource,
+    fetcher: typeof fetch = fetch.bind(globalThis),
+    onUnauthorized: () => void = () => undefined,
+  ) {
     this.baseUrl = baseUrl;
     this.token = token;
     this.fetcher = fetcher;
+    this.onUnauthorized = onUnauthorized;
   }
 
   private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const headers: Record<string, string> = { Authorization: `Bearer ${await this.token()}` };
+    let token: string;
+    try {
+      token = await this.token();
+    } catch (err) {
+      this.onUnauthorized();
+      throw err instanceof ApiError ? err : new ApiError(401, "Your session ended. Sign in again.");
+    }
+    const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
     if (body !== undefined) {
       headers["Content-Type"] = "application/json";
     }
@@ -43,10 +58,17 @@ export class Api {
     } catch {
       throw new ApiError(0, "The gateway is unreachable.");
     }
+    if (response.status === 401) {
+      this.onUnauthorized();
+    }
     if (!response.ok) {
       throw new ApiError(response.status, await errorMessage(response));
     }
-    return (await response.json()) as T;
+    try {
+      return (await response.json()) as T;
+    } catch {
+      throw new ApiError(response.status, "The gateway sent an unreadable answer.");
+    }
   }
 
   me(): Promise<Me> {

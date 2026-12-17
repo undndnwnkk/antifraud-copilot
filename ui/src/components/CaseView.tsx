@@ -10,7 +10,7 @@ import { ToolResultTable } from "./ToolResultTable";
 const POLL_MS = 5000;
 
 function formatUsd(nano: number | null): string {
-  if (nano === null) {
+  if (nano === null || !Number.isFinite(nano) || nano < 0) {
     return "unknown";
   }
   const units = BigInt(Math.round(nano));
@@ -31,7 +31,7 @@ function Dossier({ investigation }: { investigation: Investigation }) {
         {formatUsd(investigation.cost_nano_usd)}
       </p>
       {investigation.status === "failed" && (
-        <p className="error">The investigation failed: {investigation.failure ?? "no reason given"}</p>
+        <p className="error" role="alert">The investigation failed: {investigation.failure ?? "no reason given"}</p>
       )}
       {dossier && (
         <>
@@ -68,8 +68,8 @@ function Dossier({ investigation }: { investigation: Investigation }) {
             <>
               <h3>Checks the agent suggests</h3>
               <ul>
-                {dossier.next_steps.map((step) => (
-                  <li key={step}>{step}</li>
+                {dossier.next_steps.map((step, i) => (
+                  <li key={i}>{step}</li>
                 ))}
               </ul>
             </>
@@ -119,7 +119,7 @@ export function CaseView({ api, id, canDecide }: { api: Api; id: string; canDeci
     return (
       <section>
         <a href="#/">← Cases</a>
-        <p className="error">{error}</p>
+        <p className="error" role="alert">{error}</p>
       </section>
     );
   }
