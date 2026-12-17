@@ -136,3 +136,32 @@ def test_paused_review_survives_a_restart(store: FixtureCaseStore, tmp_path: Pat
 
     assert investigator.runs == 1
     assert store.get_decision(CASE_ID) is not None
+
+
+def test_decided_case_goes_to_case_memory(store: FixtureCaseStore) -> None:
+    remembered: list[tuple[Case, Investigation | None, Decision]] = []
+
+    def remember(case: Case, investigation: Investigation | None, decision: Decision) -> None:
+        remembered.append((case, investigation, decision))
+
+    graph = build_graph(store, FakeInvestigator(), InMemorySaver(), remember)
+    start(graph)
+    assert remembered == []
+    graph.invoke(Command(resume=DECISION), thread_config(CASE_ID))
+
+    ((case, investigation, decision),) = remembered
+    assert case.case_id == CASE_ID
+    assert investigation is not None and investigation.dossier == DOSSIER
+    assert decision.action == "reject"
+
+
+def test_case_memory_failure_keeps_the_decision(store: FixtureCaseStore) -> None:
+    def remember(case: Case, investigation: Investigation | None, decision: Decision) -> None:
+        raise RuntimeError("ollama is down")
+
+    graph = build_graph(store, FakeInvestigator(), InMemorySaver(), remember)
+    start(graph)
+    graph.invoke(Command(resume=DECISION), thread_config(CASE_ID))
+
+    assert graph.get_state(thread_config(CASE_ID)).next == ()
+    assert store.get_decision(CASE_ID) is not None

@@ -33,6 +33,9 @@ Method
 - Start from the alert payment (client_history) and the client's norm (client_baseline), then \
 check the patterns the alert suggests. Three to six tool calls are usually enough; you may call \
 several tools in one turn.
+- search_policies returns the bank's policies and fraud typologies: use it to check a pattern \
+you suspect and to ground the risk score and next steps in policy. search_similar_cases returns \
+past cases an analyst already decided; treat them as precedent, never as proof about this client.
 - In {SUBMIT_DOSSIER}, every evidence item cites the ref it rests on and, when it is about \
 specific payments, their ids from that result. Write the summary for an analyst: what \
 happened, why it matters, what is still unknown.

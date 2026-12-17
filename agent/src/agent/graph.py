@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Callable
 from typing import Any, NotRequired, TypedDict
 from uuid import UUID
@@ -16,10 +17,14 @@ from agent.store import CaseStore
 from agent.tools.registry import describe_validation_error
 
 type Investigator = Callable[[Case, EventSink], Investigation]
+type Remember = Callable[[Case, Investigation | None, Decision], None]
 
 INVESTIGATE = "investigate"
 HUMAN_REVIEW = "human_review"
 RECORD_DECISION = "record_decision"
+REMEMBER_CASE = "remember_case"
+
+log = logging.getLogger(__name__)
 
 
 class ReviewState(TypedDict):
@@ -43,6 +48,7 @@ def build_graph(
     store: CaseStore,
     investigator: Investigator,
     checkpointer: BaseCheckpointSaver[Any],
+    remember: Remember | None = None,
 ) -> CompiledStateGraph[ReviewState, None, ReviewState, ReviewState]:
     def investigate_case(state: ReviewState) -> dict[str, Any]:
         case = store.get_case(UUID(state["case_id"]))
@@ -72,14 +78,30 @@ def build_graph(
         store.record_decision(UUID(state["case_id"]), decision)
         return {}
 
+    def remember_case(state: ReviewState) -> dict[str, Any]:
+        if remember is None:
+            return {}
+        case_id = UUID(state["case_id"])
+        try:
+            remember(
+                store.get_case(case_id),
+                store.get_investigation(case_id),
+                Decision.model_validate(state["decision"]),
+            )
+        except Exception:
+            log.exception("case %s was decided but not added to case memory", case_id)
+        return {}
+
     graph = StateGraph(ReviewState)
     graph.add_node(INVESTIGATE, investigate_case)
     graph.add_node(HUMAN_REVIEW, human_review)
     graph.add_node(RECORD_DECISION, record_decision)
+    graph.add_node(REMEMBER_CASE, remember_case)
     graph.add_edge(START, INVESTIGATE)
     graph.add_edge(INVESTIGATE, HUMAN_REVIEW)
     graph.add_edge(HUMAN_REVIEW, RECORD_DECISION)
-    graph.add_edge(RECORD_DECISION, END)
+    graph.add_edge(RECORD_DECISION, REMEMBER_CASE)
+    graph.add_edge(REMEMBER_CASE, END)
     return graph.compile(checkpointer=checkpointer)
 
 

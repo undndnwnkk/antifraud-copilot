@@ -1,24 +1,65 @@
 import sqlite3
-from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import ExitStack, closing, contextmanager
 from typing import Any
 from uuid import UUID
 
+import httpx
+import psycopg
 from clickhouse_connect.driver.client import Client
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph.state import CompiledStateGraph
+from pydantic import SecretStr
 
-from agent.case import Case
+from agent.case import Case, Decision
 from agent.ch import connect
 from agent.config import Settings
 from agent.graph import Investigator, ReviewState, build_graph, thread_config
 from agent.llm.base import LLMProvider
 from agent.llm.factory import make_provider
 from agent.loop import Budget, EventSink, Investigation, investigate
+from agent.rag.embeddings import OllamaEmbedder
+from agent.rag.indexer import case_memory, remember_case
+from agent.rag.store import (
+    CaseHit,
+    PgKnowledgeIndex,
+    PgKnowledgeSearch,
+    PolicyHit,
+    connect_knowledge,
+)
 from agent.store import FixtureCaseStore
+from agent.tools.base import Tool
+from agent.tools.knowledge import SearchPoliciesTool, SearchSimilarCasesTool
 from agent.tools.registry import ClickHouseRunner, Registry
 
 CHECKPOINTS_FILE = "checkpoints.sqlite"
+
+type PgConnection = psycopg.Connection[dict[str, object]]
+
+
+class Lazy[T]:
+    def __init__(
+        self,
+        open_: Callable[[], T],
+        close: Callable[[T], None],
+        alive: Callable[[T], bool] = lambda _: True,
+    ) -> None:
+        self._open = open_
+        self._close = close
+        self._alive = alive
+        self._value: T | None = None
+
+    def get(self) -> T:
+        if self._value is not None and not self._alive(self._value):
+            self.close()
+        if self._value is None:
+            self._value = self._open()
+        return self._value
+
+    def close(self) -> None:
+        value, self._value = self._value, None
+        if value is not None:
+            self._close(value)
 
 
 def connect_clickhouse(settings: Settings) -> Client:
@@ -31,35 +72,126 @@ def connect_clickhouse(settings: Settings) -> Client:
     )
 
 
+def lazy_clickhouse(settings: Settings) -> Lazy[Client]:
+    return Lazy(lambda: connect_clickhouse(settings), lambda client: client.close())
+
+
 def make_store(settings: Settings) -> FixtureCaseStore:
     return FixtureCaseStore(settings.case_alerts_path, settings.case_state_dir)
 
 
-class LazyClickHouse:
+class LazyKnowledgeSearch:
+    def __init__(self, conn: Lazy[PgConnection]) -> None:
+        self._conn = conn
+
+    def search_policies(self, vector: Sequence[float], limit: int) -> list[PolicyHit]:
+        return PgKnowledgeSearch(self._conn.get()).search_policies(vector, limit)
+
+    def search_cases(
+        self, vector: Sequence[float], limit: int, exclude_client_id: UUID
+    ) -> list[CaseHit]:
+        return PgKnowledgeSearch(self._conn.get()).search_cases(vector, limit, exclude_client_id)
+
+
+def connection_alive(conn: PgConnection) -> bool:
+    return not conn.closed and not conn.broken
+
+
+def knowledge_connection(settings: Settings, user: str, password: SecretStr) -> Lazy[PgConnection]:
+    return Lazy(
+        lambda: connect_knowledge(
+            settings.knowledge_url,
+            user,
+            password,
+            connect_timeout=settings.knowledge_connect_timeout_seconds,
+            statement_timeout_ms=settings.knowledge_statement_timeout_ms,
+        ),
+        lambda conn: conn.close(),
+        connection_alive,
+    )
+
+
+class Knowledge:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
-        self._client: Client | None = None
+        self._http = httpx.Client(base_url=settings.ollama_url)
+        self.query_embedder = OllamaEmbedder(
+            self._http,
+            settings.embed_model,
+            max_attempts=2,
+            timeout_seconds=settings.embed_query_timeout_seconds,
+        )
+        self.index_embedder = OllamaEmbedder(
+            self._http, settings.embed_model, timeout_seconds=settings.embed_timeout_seconds
+        )
+        self._reader = knowledge_connection(
+            settings, settings.knowledge_ro_user, settings.knowledge_ro_password
+        )
+        self._memory = knowledge_connection(
+            settings, settings.knowledge_memory_user, settings.knowledge_memory_password
+        )
+        self._owner: Lazy[PgConnection] | None = None
 
-    def get(self) -> Client:
-        if self._client is None:
-            self._client = connect_clickhouse(self._settings)
-        return self._client
+    def tools(self) -> list[Tool]:
+        search = self.search()
+        return [
+            SearchPoliciesTool(self.query_embedder, search),
+            SearchSimilarCasesTool(self.query_embedder, search),
+        ]
+
+    def search(self) -> LazyKnowledgeSearch:
+        return LazyKnowledgeSearch(self._reader)
+
+    def index(self) -> PgKnowledgeIndex:
+        if self._owner is None:
+            password = self._settings.knowledge_db_password
+            if password is None:
+                raise ValueError("indexing needs KNOWLEDGE_DB_PASSWORD, the knowledge owner")
+            self._owner = knowledge_connection(
+                self._settings, self._settings.knowledge_db_user, password
+            )
+        return PgKnowledgeIndex(self._owner.get())
+
+    def remember(self, case: Case, investigation: Investigation | None, decision: Decision) -> None:
+        remember_case(
+            case_memory(case, investigation, decision),
+            self.query_embedder,
+            PgKnowledgeIndex(self._memory.get()),
+        )
 
     def close(self) -> None:
-        if self._client is not None:
-            self._client.close()
-            self._client = None
+        with ExitStack() as stack:
+            stack.callback(self._http.close)
+            stack.callback(self._memory.close)
+            stack.callback(self._reader.close)
+            if self._owner is not None:
+                stack.callback(self._owner.close)
+
+
+@contextmanager
+def open_knowledge(settings: Settings) -> Iterator[Knowledge]:
+    knowledge = Knowledge(settings)
+    try:
+        yield knowledge
+    finally:
+        knowledge.close()
 
 
 def make_investigator(
-    settings: Settings, client: Client | LazyClickHouse, provider: LLMProvider
+    settings: Settings,
+    client: Client | Lazy[Client],
+    provider: LLMProvider,
+    extra_tools: Sequence[Tool] = (),
 ) -> Investigator:
     budget = Budget(max_steps=settings.agent_max_steps, max_seconds=settings.agent_max_seconds)
 
     def run(case: Case, on_event: EventSink) -> Investigation:
-        connected = client.get() if isinstance(client, LazyClickHouse) else client
+        connected = client.get() if isinstance(client, Lazy) else client
         registry = Registry(
-            ClickHouseRunner(connected), case.scope(), max_calls=settings.agent_max_tool_calls
+            ClickHouseRunner(connected),
+            case.scope(),
+            max_calls=settings.agent_max_tool_calls,
+            extra_tools=extra_tools,
         )
         return investigate(case, provider, registry, budget, on_event)
 
@@ -70,24 +202,36 @@ type ReviewGraph = CompiledStateGraph[ReviewState, None, ReviewState, ReviewStat
 
 
 class App:
-    def __init__(self, settings: Settings, store: FixtureCaseStore, graph: ReviewGraph) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        store: FixtureCaseStore,
+        graph: ReviewGraph,
+        knowledge: Knowledge,
+    ) -> None:
         self.settings = settings
         self.store = store
         self.graph = graph
+        self.knowledge = knowledge
 
 
 @contextmanager
 def open_app(settings: Settings) -> Iterator[App]:
     settings.case_state_dir.mkdir(parents=True, exist_ok=True)
-    client = LazyClickHouse(settings)
+    client = lazy_clickhouse(settings)
     try:
-        with closing(
-            sqlite3.connect(settings.case_state_dir / CHECKPOINTS_FILE, check_same_thread=False)
-        ) as conn:
+        with (
+            open_knowledge(settings) as knowledge,
+            closing(
+                sqlite3.connect(settings.case_state_dir / CHECKPOINTS_FILE, check_same_thread=False)
+            ) as conn,
+        ):
             store = make_store(settings)
-            investigator = make_investigator(settings, client, make_provider(settings))
-            graph = build_graph(store, investigator, SqliteSaver(conn))
-            yield App(settings=settings, store=store, graph=graph)
+            investigator = make_investigator(
+                settings, client, make_provider(settings), knowledge.tools()
+            )
+            graph = build_graph(store, investigator, SqliteSaver(conn), knowledge.remember)
+            yield App(settings=settings, store=store, graph=graph, knowledge=knowledge)
     finally:
         client.close()
 

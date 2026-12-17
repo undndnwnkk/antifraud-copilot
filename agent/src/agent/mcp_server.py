@@ -11,9 +11,10 @@ from pydantic import AwareDatetime, BaseModel, Field, ValidationError, create_mo
 
 from agent import __version__
 from agent.llm.base import ToolCall
+from agent.tools.base import QueryRunner
 from agent.tools.catalog import CATALOG, SqlTool
 from agent.tools.models import CaseScope, ToolInput
-from agent.tools.registry import QueryRunner, Registry, describe_validation_error
+from agent.tools.registry import Registry, describe_validation_error
 
 SERVER_NAME = "antifraud-agent-tools"
 INSTRUCTIONS = (

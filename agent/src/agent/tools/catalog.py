@@ -4,8 +4,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel
+from clickhouse_connect.driver.exceptions import ClickHouseError
+from pydantic import BaseModel, ValidationError
 
+from agent.tools.base import QueryRunner, ToolData, ToolError
 from agent.tools.models import (
     BaselineInput,
     BaselineRow,
@@ -39,8 +41,20 @@ def query_limit(sql: str) -> int:
     return int(match.group(1))
 
 
+MAX_ERROR_CHARS = 300
+
+
 def to_clickhouse_time(at: datetime) -> datetime:
     return at.astimezone(UTC).replace(tzinfo=None)
+
+
+def iso_utc(at: datetime) -> str:
+    return at.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def first_line(text: str) -> str:
+    line = text.strip().splitlines()[0] if text.strip() else "no details"
+    return line[:MAX_ERROR_CHARS]
 
 
 class SqlTool:
@@ -76,6 +90,57 @@ class SqlTool:
 
     def parse_rows(self, rows: Sequence[Mapping[str, Any]]) -> list[BaseModel]:
         return [self.row_model.model_validate(dict(row)) for row in rows]
+
+    def run(self, runner: QueryRunner, scope: CaseScope, args: ToolInput) -> ToolData:
+        try:
+            raw = runner.rows(self.sql, self.parameters(scope, args))
+        except ClickHouseError as err:
+            raise ToolError(f"{self.name} failed: {first_line(str(err))}") from err
+        try:
+            rows = self.parse_rows(raw)
+        except ValidationError as err:
+            raise ToolError(
+                f"{self.name} returned unexpected data: {err.error_count()} errors"
+            ) from err
+        kept = rows[: self.max_rows]
+        dumped = [row.model_dump(mode="json") for row in kept]
+        columns = list(self.row_model.model_fields)
+        payment_ids = {
+            getattr(row, column)
+            for row in kept
+            for column in self.payment_id_columns
+            if getattr(row, column) is not None
+        }
+        return ToolData(
+            arguments={"at": iso_utc(args.at or scope.at), **args.model_dump(exclude={"at"})},
+            columns=columns,
+            rows=[[row[column] for column in columns] for row in dumped],
+            truncated=len(rows) > self.max_rows,
+            payment_ids=frozenset(payment_ids),
+        )
+
+
+class BoundSqlTool:
+    def __init__(self, tool: SqlTool, runner: QueryRunner) -> None:
+        self._tool = tool
+        self._runner = runner
+
+    @property
+    def name(self) -> str:
+        return self._tool.name
+
+    @property
+    def description(self) -> str:
+        return self._tool.description
+
+    @property
+    def input_model(self) -> type[BaseModel]:
+        return self._tool.input_model
+
+    def run(self, scope: CaseScope, args: BaseModel) -> ToolData:
+        if not isinstance(args, ToolInput):
+            raise ToolError(f"{self.name} got arguments of the wrong type")
+        return self._tool.run(self._runner, scope, args)
 
 
 CATALOG: tuple[SqlTool, ...] = (

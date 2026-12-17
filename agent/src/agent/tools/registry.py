@@ -1,24 +1,18 @@
 import json
 import time
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
-from typing import Any, Protocol
+from typing import Any, Literal
 from uuid import UUID
 
 from clickhouse_connect.driver.client import Client
-from clickhouse_connect.driver.exceptions import ClickHouseError
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 from agent.llm.base import ToolCall, ToolSpec
-from agent.tools.catalog import CATALOG, SqlTool
+from agent.tools.base import QueryRunner, Tool, ToolError
+from agent.tools.catalog import CATALOG, BoundSqlTool, SqlTool
 from agent.tools.models import CaseScope
 
-MAX_ERROR_CHARS = 300
 DEFAULT_MAX_CALLS = 30
-
-
-class QueryRunner(Protocol):
-    def rows(self, sql: str, parameters: Mapping[str, object]) -> list[dict[str, Any]]: ...
 
 
 class ClickHouseRunner:
@@ -39,6 +33,7 @@ class ToolResult(BaseModel):
     rows: list[list[JsonValue]]
     truncated: bool
     payment_ids: frozenset[UUID] = Field(default=frozenset(), exclude=True)
+    source: Literal["client_data", "knowledge"] = "client_data"
 
     def for_model(self) -> str:
         return json.dumps(
@@ -48,6 +43,7 @@ class ToolResult(BaseModel):
                 "arguments": self.arguments,
                 "row_count": len(self.rows),
                 "truncated": self.truncated,
+                "source": self.source,
                 "columns": self.columns,
                 "rows": self.rows,
             },
@@ -75,15 +71,6 @@ def describe_validation_error(err: ValidationError) -> str:
     return "; ".join(problems)
 
 
-def iso_utc(at: datetime) -> str:
-    return at.astimezone(UTC).isoformat().replace("+00:00", "Z")
-
-
-def first_line(text: str) -> str:
-    line = text.strip().splitlines()[0] if text.strip() else "no details"
-    return line[:MAX_ERROR_CHARS]
-
-
 class Registry:
     def __init__(
         self,
@@ -91,10 +78,15 @@ class Registry:
         scope: CaseScope,
         tools: Sequence[SqlTool] = CATALOG,
         max_calls: int = DEFAULT_MAX_CALLS,
+        extra_tools: Sequence[Tool] = (),
     ) -> None:
-        self._runner = runner
         self._scope = scope
-        self._tools = {tool.name: tool for tool in tools}
+        bound: list[Tool] = [BoundSqlTool(tool, runner) for tool in tools]
+        self._tools: dict[str, Tool] = {}
+        for tool in [*bound, *extra_tools]:
+            if tool.name in self._tools:
+                raise ValueError(f"two tools are named {tool.name!r}")
+            self._tools[tool.name] = tool
         self._max_calls = max_calls
         self._calls = 0
         self.results: dict[str, ToolResult] = {}
@@ -109,7 +101,11 @@ class Registry:
 
     def specs(self) -> list[ToolSpec]:
         return [
-            ToolSpec(name=tool.name, description=tool.description, input_schema=tool.input_schema())
+            ToolSpec(
+                name=tool.name,
+                description=tool.description,
+                input_schema=tool.input_model.model_json_schema(),
+            )
             for tool in self._tools.values()
         ]
 
@@ -153,42 +149,10 @@ class Registry:
             )
 
         try:
-            raw = self._runner.rows(tool.sql, tool.parameters(self._scope, args))
-        except ClickHouseError as err:
-            return True, f"{tool.name} failed: {first_line(str(err))}", None
+            data = tool.run(self._scope, args)
+        except ToolError as err:
+            return True, str(err), None
 
-        try:
-            rows = tool.parse_rows(raw)
-        except ValidationError as err:
-            return True, f"{tool.name} returned unexpected data: {err.error_count()} errors", None
-
-        at = args.at or self._scope.at
-        result = self._result(tool, at, args.model_dump(exclude={"at"}), rows)
+        result = ToolResult(ref=f"E{len(self.results) + 1}", tool=tool.name, **data.model_dump())
         self.results[result.ref] = result
         return False, result.for_model(), result
-
-    def _result(
-        self,
-        tool: SqlTool,
-        at: datetime,
-        window: dict[str, Any],
-        rows: list[BaseModel],
-    ) -> ToolResult:
-        kept = rows[: tool.max_rows]
-        dumped = [row.model_dump(mode="json") for row in kept]
-        columns = list(tool.row_model.model_fields)
-        payment_ids = {
-            getattr(row, column)
-            for row in kept
-            for column in tool.payment_id_columns
-            if getattr(row, column) is not None
-        }
-        return ToolResult(
-            ref=f"E{len(self.results) + 1}",
-            tool=tool.name,
-            arguments={"at": iso_utc(at), **window},
-            columns=columns,
-            rows=[[row[column] for column in columns] for row in dumped],
-            truncated=len(rows) > tool.max_rows,
-            payment_ids=frozenset(payment_ids),
-        )

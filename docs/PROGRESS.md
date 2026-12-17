@@ -9,7 +9,8 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 | 0 | Repo skeleton, Go services with `/healthz`, local infra in Docker Compose (Kafka, ClickHouse, Redis, Postgres, Keycloak), `make smoke` | main |
 | 1 | Python generator of synthetic payments with fraud scenarios (card testing, ATO, money mule), ground truth in `antifraud_truth` | main |
 | 2 | goose migrations, `client_daily` materialized view, read-only `agent_ro`, six agent SQL queries with benchmarks | #1 |
-| 3 | The agent: typed tools, tool loop with streaming, `Dossier`, LangGraph review graph with `interrupt`, case store stub, `agent_ro` quota, MCP server | phase 3 PR |
+| 3 | The agent: typed tools, tool loop with streaming, `Dossier`, LangGraph review graph with `interrupt`, case store stub, `agent_ro` quota, MCP server | #2 |
+| 4 | RAG: 14 policy and typology documents, `bge-m3` embeddings via Ollama, pgvector `knowledge` database, `search_policies`, `search_similar_cases`, case memory, retrieval eval | phase 4 PR |
 
 ### Phase 3 in detail
 
@@ -22,7 +23,36 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 - [x] Bonus: MCP server `agent mcp` with the same six tools over stdio.
 - [x] Opt-in end-to-end test against the real LLM: `make py-test-llm`.
 
+### Phase 4 in detail
+
+- [x] Postgres on the `pgvector/pgvector` image; separate `knowledge` database with three roles: owner (migrations, indexing), read-only (the agent's searches) and memory (writes `case_memory` only); goose migrations in `migrations/knowledge/` with HNSW cosine indexes.
+- [x] 14 Markdown documents in `agent/knowledge/`: 8 policies (alert review, evidence standards, risk scoring, false positives, card testing / ATO / money mule response, customer contact), 4 typologies (card testing, ATO, money mule, social engineering), 2 references (merchant categories; device, location and time signals). About 4,200 words, 64 chunks.
+- [x] Ollama embedder (`/api/embed`, batches of 32, retries with backoff on connection errors and 5xx, dimension check, a short timeout for queries during an investigation); incremental indexer (`agent index-knowledge`) that re-embeds only chunks whose text or model changed and refuses to empty the index.
+- [x] Tools `search_policies` and `search_similar_cases` behind the same `Registry` as the SQL tools: pydantic input, refs, failures of Ollama or Postgres returned to the model as text. Their results are marked as knowledge, and a dossier must cite at least one result with the client's own data.
+- [x] Case memory: the graph's `remember_case` node stores the dossier summary and the analyst's decision after each decision; `search_similar_cases` excludes the current client, so sibling alerts of one episode do not leak each other's decisions. A failure there is logged and keeps the decision. Fraud labels never go there.
+- [x] Retrieval eval: 24 labelled queries (16 English, 8 Russian) in `agent/evals/retrieval.jsonl`, `agent eval-retrieval`, and an integration test that requires recall@3 ≥ 0.9 and MRR ≥ 0.8.
+
 ## Measurements
+
+### Knowledge search (2026-12-17)
+
+Setup: `bge-m3` in Ollama on the CPU of the benchmark machine (no GPU), pgvector 0.8.1 in Postgres 18 in Docker, 64 chunks from 14 documents. `agent eval-retrieval`: each query is embedded and searched once after one warm-up embedding; a hit is the expected document among the top distinct documents.
+
+| metric | value |
+|---|---|
+| recall@1 | 0.92 (22 of 24) |
+| recall@3 | 1.00 |
+| recall@5 | 1.00 |
+| MRR | 0.96 |
+| latency per query, embedding + search, median | 209 ms |
+| latency per query, max | 245 ms |
+| full index of 64 chunks, model loaded on the first batch | 22.5 s (`make index-knowledge`, wall time) |
+| reindex with no changes | 0 chunks embedded |
+
+- The two queries ranked second: "report to compliance and do not warn the client about laundering" (the money mule typology came before the response policy) and "large planned purchase at a familiar merchant above the usual check" (a typology came before the false positives policy).
+- Russian queries find the English documents: all 8 at rank 1.
+- The queries were written by the same author as the documents, so these numbers are optimistic; they guard against regressions rather than estimate quality on analysts' real questions.
+- Latency is dominated by the embedding on CPU; the pgvector search over 64 chunks is a small part of it.
 
 ### Agent, first live runs (2026-12-17)
 
@@ -44,7 +74,6 @@ Setup: `claude-opus-5-5`, effort `medium`, automatic prompt caching, default dat
 
 ## Left
 
-- Phase 4: RAG over fraud policies and typologies (Ollama `bge-m3`, pgvector), tools `search_policies`, `search_similar_cases`.
 - Phase 5: eval set from ground truth, metrics (recommendation accuracy, evidence completeness, latency, cost), Claude vs a local model, CI on a small set; Langfuse, Prometheus, Grafana.
 - Phase 6: Go services ingest, scoring, case-api, gateway; generator to Kafka; the agent on the real case-api with Client Credentials.
 - Phases 7–9: analyst UI, DevOps (Docker, Helm, kind, Terraform, CI), final README.
@@ -55,3 +84,7 @@ Setup: `claude-opus-5-5`, effort `medium`, automatic prompt caching, default dat
 - The case store is JSON files next to a SQLite checkpointer; case-api with Postgres replaces it in phase 6.
 - The MCP server takes any `client_id`: it is meant for an analyst's own MCP client and still runs as `agent_ro` under the quota. It is not exposed over the network.
 - `agent mcp` reads the same settings as the agent, so LLM settings must be present even though it does not call the LLM.
+- The MCP server serves only the six SQL tools, not the knowledge search.
+- Ollama runs on the host, not in Compose: the model is large and the developer machine already has it. Integration tests need `ollama serve` with `bge-m3`.
+- The agent with the knowledge tools was checked with unit tests and a scripted provider, not with a live Claude run: the API budget is kept for the evals in phase 5.
+- Case memory starts empty and fills only as analysts decide cases; for evals it must be isolated from the cases under test.
