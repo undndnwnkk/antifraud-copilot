@@ -37,7 +37,7 @@ endef
 .PHONY: help build test lint lint-fix fmt tidy up down ps logs smoke clean clean-bin \
 	py-lint py-test py-test-integration py-test-llm py-fmt gen migrate migrate-clickhouse migrate-status \
 	migrate-create migrate-down migrate-knowledge migrate-knowledge-status migrate-knowledge-down \
-	knowledge-db index-knowledge obs-up obs-down obs-ps eval-replay
+	knowledge-db index-knowledge obs-up obs-down obs-ps eval-replay topics
 
 help: ## Show this help
 	@echo "Usage: make <target>"
@@ -170,8 +170,19 @@ $(ENV_FILE):
 	@echo "error: $(ENV_FILE) not found; create it: cp .env.example $(ENV_FILE)" >&2
 	@exit 1
 
-up: $(ENV_FILE) ## Start infra (kafka, clickhouse, redis, postgres, keycloak) and wait until healthy
+up: $(ENV_FILE) ## Start infra (kafka, clickhouse, redis, postgres, keycloak), wait until healthy, create topics
 	$(COMPOSE) up -d --wait
+	@$(MAKE) --no-print-directory topics
+
+KAFKA_TOPICS ?= payments:6 payments.dlq:1 alerts:3 alerts.dlq:1 case-events:3
+
+topics: $(ENV_FILE) ## Create the Kafka topics the services use (safe to rerun), needs make up
+	@for spec in $(KAFKA_TOPICS); do \
+		name="$${spec%:*}"; partitions="$${spec#*:}"; \
+		$(COMPOSE) exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:29092 \
+			--create --if-not-exists --topic "$$name" --partitions "$$partitions" --replication-factor 1 \
+			>/dev/null && echo "topic $$name: $$partitions partitions"; \
+	done
 
 obs-up: $(ENV_FILE) ## Start Prometheus, Pushgateway, Grafana (:3001) and Langfuse (:3000), memory limits add up to 4 GB
 	$(OBS_COMPOSE) up -d --wait
