@@ -36,6 +36,14 @@ class Outcome(StrEnum):
     REMEMBERED = "remembered"
     SKIPPED = "skipped"
     OUT_OF_BUDGET = "out_of_budget"
+    RETRY_LATER = "retry_later"
+
+
+STOPS = {Outcome.OUT_OF_BUDGET, Outcome.RETRY_LATER}
+
+
+class RetryLaterError(RuntimeError):
+    pass
 
 
 class EventSource(Protocol):
@@ -56,6 +64,7 @@ class Worker:
         graph: ReviewGraph,
         checkpointer: BaseCheckpointSaver[Any],
         remember: Remember,
+        status_of: Callable[[UUID], str],
         max_investigations: int,
         attempts: int = 3,
         sleep: Callable[[float], None] = time.sleep,
@@ -64,6 +73,7 @@ class Worker:
         self._graph = graph
         self._checkpointer = checkpointer
         self._remember_case = remember
+        self._status_of = status_of
         self._left = max_investigations
         self._attempts = attempts
         self._sleep = sleep
@@ -77,9 +87,9 @@ class Worker:
         return Outcome.SKIPPED
 
     def _investigate(self, case_id: UUID) -> Outcome:
-        store = self._store
-        if store.get_decision(case_id) is not None:
-            log.info("case %s is already decided, investigation skipped", case_id)
+        status = self._status_of(case_id)
+        if status != "queued":
+            log.info("case %s is %s, not queued: investigation request skipped", case_id, status)
             return Outcome.SKIPPED
         if self._left <= 0:
             return Outcome.OUT_OF_BUDGET
@@ -87,9 +97,12 @@ class Worker:
         config = thread_config(case_id)
         if self._graph.get_state(config).values:
             self._checkpointer.delete_thread(str(case_id))
-        self._graph.invoke({"case_id": str(case_id)}, config)
+        try:
+            self._graph.invoke({"case_id": str(case_id)}, config)
+        except CaseApiError as err:
+            self._resume_save(case_id, err)
         self.investigated += 1
-        investigation = store.get_investigation(case_id)
+        investigation = self._store.get_investigation(case_id)
         log.info(
             "case %s investigated: %s %s",
             case_id,
@@ -98,16 +111,39 @@ class Worker:
         )
         return Outcome.INVESTIGATED
 
+    def _resume_save(self, case_id: UUID, first: CaseApiError) -> None:
+        error = first
+        for attempt in range(1, self._attempts + 1):
+            log.warning("case %s: storing the investigation failed (%s), retrying", case_id, error)
+            self._sleep(2.0**attempt)
+            try:
+                self._graph.invoke(None, thread_config(case_id))
+                return
+            except CaseApiError as err:
+                error = err
+        raise RetryLaterError(f"case {case_id}: investigation done but not stored: {error}")
+
     def _remember(self, case_id: UUID, details: DecisionDetails) -> Outcome:
-        decision = details.to_decision()
-        config = thread_config(case_id)
+        decision = self._store.get_decision(case_id)
+        if decision is None:
+            log.warning("case.decided for %s, but case-api holds no decision: skipped", case_id)
+            return Outcome.SKIPPED
+        if decision.action != details.action:
+            log.warning(
+                "case.decided for %s says %s, case-api holds %s: using case-api",
+                case_id,
+                details.action,
+                decision.action,
+            )
         log.info("case %s decided: %s by %s", case_id, decision.action, decision.analyst)
+        config = thread_config(case_id)
         if self._graph.get_state(config).interrupts:
             self._graph.invoke(Command(resume=decision.model_dump(mode="json")), config)
             return Outcome.REMEMBERED
-        store = self._store
         try:
-            self._remember_case(store.get_case(case_id), store.get_investigation(case_id), decision)
+            self._remember_case(
+                self._store.get_case(case_id), self._store.get_investigation(case_id), decision
+            )
         except Exception:
             log.exception("case %s was decided but not added to case memory", case_id)
         return Outcome.REMEMBERED
@@ -119,10 +155,13 @@ class Worker:
             except (CaseNotFoundError, CaseAlreadyDecidedError) as err:
                 log.warning("%s for case %s skipped: %s", event.type, event.case_id, err)
                 return Outcome.SKIPPED
+            except RetryLaterError as err:
+                log.error("%s", err)
+                return Outcome.RETRY_LATER
             except CaseApiError as err:
                 if attempt == self._attempts:
                     log.error("%s for case %s failed: %s", event.type, event.case_id, err)
-                    return Outcome.SKIPPED
+                    return Outcome.RETRY_LATER
                 log.warning(
                     "%s for case %s, attempt %d: %s", event.type, event.case_id, attempt, err
                 )
@@ -151,6 +190,7 @@ class Worker:
                     self.investigated,
                     event.case_id,
                 )
+            if outcome in STOPS:
                 return
             source.commit(message)
 

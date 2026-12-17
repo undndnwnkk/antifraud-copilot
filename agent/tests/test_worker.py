@@ -65,11 +65,29 @@ class FakeInvestigator:
         )
 
 
+class CaseApiLikeStore(FixtureCaseStore):
+    failures = 0
+
+    def decide(self, decision: Decision) -> None:
+        super().record_decision(CASE_ID, decision)
+
+    def record_decision(self, case_id: UUID, decision: Decision) -> None:
+        stored = self.get_decision(case_id)
+        if stored is None or stored.action != decision.action:
+            raise CaseApiError("case-api holds a different decision")
+
+    def save_investigation(self, investigation: Investigation) -> None:
+        if self.failures > 0:
+            self.failures -= 1
+            raise CaseApiError("case-api restarting")
+        super().save_investigation(investigation)
+
+
 class Setup:
     def __init__(self, tmp_path: Path, max_investigations: int = 5) -> None:
         alerts = tmp_path / "alerts.jsonl"
         alerts.write_text(json.dumps(ALERT) + "\n")
-        self.store = FixtureCaseStore(alerts, tmp_path / "state")
+        self.store = CaseApiLikeStore(alerts, tmp_path / "state")
         self.investigator = FakeInvestigator()
         self.remembered: list[tuple[Case, Investigation | None, Decision]] = []
         checkpointer = InMemorySaver()
@@ -78,8 +96,15 @@ class Setup:
             self.remembered.append((case, inv, decision))
 
         graph = build_graph(self.store, self.investigator, checkpointer, remember)
+        self.status = "queued"
         self.worker = Worker(
-            self.store, graph, checkpointer, remember, max_investigations, sleep=lambda _: None
+            self.store,
+            graph,
+            checkpointer,
+            remember,
+            lambda _: self.status,
+            max_investigations,
+            sleep=lambda _: None,
         )
 
 
@@ -91,9 +116,8 @@ def test_request_runs_the_investigation_and_decision_resumes_the_review(
     investigation = s.store.get_investigation(CASE_ID)
     assert investigation is not None and investigation.status == "completed"
 
+    s.store.decide(Decision.model_validate(DECISION))
     assert s.worker.handle(DECIDED) is Outcome.REMEMBERED
-    decision = s.store.get_decision(CASE_ID)
-    assert decision is not None and decision.action == "reject"
     ((case, inv, remembered),) = s.remembered
     assert case.case_id == CASE_ID and inv is not None and remembered.analyst == "analyst"
 
@@ -101,24 +125,54 @@ def test_request_runs_the_investigation_and_decision_resumes_the_review(
 def test_a_second_request_investigates_again(tmp_path: Path) -> None:
     s = Setup(tmp_path)
     s.worker.handle(REQUESTED)
-    s.worker.handle(REQUESTED)
+    assert s.worker.handle(REQUESTED) is Outcome.INVESTIGATED
     assert s.investigator.runs == 2
+    s.store.decide(Decision.model_validate(DECISION))
     assert s.worker.handle(DECIDED) is Outcome.REMEMBERED
     assert len(s.remembered) == 1
 
 
-def test_decided_case_is_not_investigated(tmp_path: Path) -> None:
+@pytest.mark.parametrize("status", ["in_review", "approved", "rejected", "new"])
+def test_only_queued_cases_are_investigated(tmp_path: Path, status: str) -> None:
     s = Setup(tmp_path)
-    s.store.record_decision(CASE_ID, Decision.model_validate(DECISION))
+    s.status = status
     assert s.worker.handle(REQUESTED) is Outcome.SKIPPED
     assert s.investigator.runs == 0
 
 
+def flaky_setup(tmp_path: Path, failures: int) -> Setup:
+    s = Setup(tmp_path)
+    s.store.failures = failures
+    return s
+
+
+def test_failed_save_is_retried_without_a_new_llm_run(tmp_path: Path) -> None:
+    s = flaky_setup(tmp_path, failures=2)
+    assert s.worker.handle(REQUESTED) is Outcome.INVESTIGATED
+    assert s.investigator.runs == 1
+    assert s.store.get_investigation(CASE_ID) is not None
+
+
+def test_save_that_keeps_failing_stops_the_run_without_rerunning_the_llm(
+    tmp_path: Path,
+) -> None:
+    s = flaky_setup(tmp_path, failures=10)
+    assert s.worker.handle_with_retries(REQUESTED) is Outcome.RETRY_LATER
+    assert s.investigator.runs == 1
+
+
 def test_decision_without_an_investigation_still_reaches_case_memory(tmp_path: Path) -> None:
     s = Setup(tmp_path)
+    s.store.decide(Decision.model_validate(DECISION))
     assert s.worker.handle(DECIDED) is Outcome.REMEMBERED
     ((_, inv, decision),) = s.remembered
     assert inv is None and decision.action == "reject"
+
+
+def test_decision_only_in_the_event_is_not_remembered(tmp_path: Path) -> None:
+    s = Setup(tmp_path)
+    assert s.worker.handle(DECIDED) is Outcome.SKIPPED
+    assert s.remembered == []
 
 
 def test_other_events_are_skipped(tmp_path: Path) -> None:
@@ -171,7 +225,7 @@ def test_run_stops_when_the_budget_is_used_up_and_leaves_the_request(tmp_path: P
     assert s.worker.investigated == 1
 
 
-def test_case_api_errors_are_retried_then_skipped(tmp_path: Path) -> None:
+def test_case_api_errors_are_retried_then_stop_the_run(tmp_path: Path) -> None:
     s = Setup(tmp_path)
     calls = 0
 
@@ -181,7 +235,7 @@ def test_case_api_errors_are_retried_then_skipped(tmp_path: Path) -> None:
         raise CaseApiError("case-api unreachable")
 
     s.worker.handle = broken  # type: ignore[method-assign]
-    assert s.worker.handle_with_retries(REQUESTED) is Outcome.SKIPPED
+    assert s.worker.handle_with_retries(REQUESTED) is Outcome.RETRY_LATER
     assert calls == 3
 
 

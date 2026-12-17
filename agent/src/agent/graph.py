@@ -20,6 +20,7 @@ type Investigator = Callable[[Case, EventSink], Investigation]
 type Remember = Callable[[Case, Investigation | None, Decision], None]
 
 INVESTIGATE = "investigate"
+SAVE_INVESTIGATION = "save_investigation"
 HUMAN_REVIEW = "human_review"
 RECORD_DECISION = "record_decision"
 REMEMBER_CASE = "remember_case"
@@ -58,8 +59,11 @@ def build_graph(
             writer(event.model_dump(mode="json"))
 
         investigation = investigator(case, forward)
-        store.save_investigation(investigation)
         return {"investigation": investigation.model_dump(mode="json")}
+
+    def save_investigation(state: ReviewState) -> dict[str, Any]:
+        store.save_investigation(Investigation.model_validate(state["investigation"]))
+        return {}
 
     def human_review(state: ReviewState) -> dict[str, Any]:
         investigation = Investigation.model_validate(state["investigation"])
@@ -94,11 +98,13 @@ def build_graph(
 
     graph = StateGraph(ReviewState)
     graph.add_node(INVESTIGATE, investigate_case)
+    graph.add_node(SAVE_INVESTIGATION, save_investigation)
     graph.add_node(HUMAN_REVIEW, human_review)
     graph.add_node(RECORD_DECISION, record_decision)
     graph.add_node(REMEMBER_CASE, remember_case)
     graph.add_edge(START, INVESTIGATE)
-    graph.add_edge(INVESTIGATE, HUMAN_REVIEW)
+    graph.add_edge(INVESTIGATE, SAVE_INVESTIGATION)
+    graph.add_edge(SAVE_INVESTIGATION, HUMAN_REVIEW)
     graph.add_edge(HUMAN_REVIEW, RECORD_DECISION)
     graph.add_edge(RECORD_DECISION, REMEMBER_CASE)
     graph.add_edge(REMEMBER_CASE, END)

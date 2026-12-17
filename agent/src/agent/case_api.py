@@ -54,9 +54,13 @@ class TokenSource:
                 f"Keycloak refused the client credentials of {self._client_id}: "
                 f"HTTP {response.status_code}"
             )
-        body = response.json()
-        self._token = str(body["access_token"])
-        lifetime = float(body.get("expires_in", 60))
+        try:
+            body = response.json()
+            token = str(body["access_token"])
+            lifetime = float(body.get("expires_in", 60))
+        except (ValueError, KeyError, TypeError, AttributeError) as err:
+            raise CaseApiError("Keycloak returned an unreadable token response") from err
+        self._token = token
         self._expires_at = self._clock() + max(lifetime - TOKEN_SLACK_SECONDS, 0)
         return self._token
 

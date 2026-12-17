@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from agent.app import App, Knowledge, connect_clickhouse, open_app, open_knowledge, pending_review
 from agent.case import AlertRule, Decision
+from agent.case_api import ApiCaseStore
 from agent.config import Settings
 from agent.dossier import Dossier
 from agent.evals.commands import EVAL_COMMANDS, add_eval_commands
@@ -283,7 +284,18 @@ def run_worker(settings: Settings, args: argparse.Namespace, out: TextIO) -> int
     consumer = make_consumer(api_settings.kafka_brokers, api_settings.agent_worker_group)
     try:
         with open_app(api_settings) as app:
-            worker = Worker(app.store, app.graph, app.checkpointer, app.knowledge.remember, limit)
+            store = app.store
+            if not isinstance(store, ApiCaseStore):
+                out.write("the worker needs CASE_STORE=api\n")
+                return EXIT_USAGE
+            worker = Worker(
+                store,
+                app.graph,
+                app.checkpointer,
+                app.knowledge.remember,
+                lambda case_id: store.detail(case_id).status,
+                limit,
+            )
             out.write(
                 f"worker: {api_settings.case_api_url}, group {api_settings.agent_worker_group}, "
                 f"up to {limit} investigations\n"
