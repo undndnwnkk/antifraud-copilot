@@ -31,6 +31,7 @@ class CaseScope(BaseModel):
 
     client_id: UUID
     at: AwareDatetime
+    case_id: UUID | None = None
 
 
 class ToolInput(BaseModel):

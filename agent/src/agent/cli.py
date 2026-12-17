@@ -7,19 +7,24 @@ from typing import Any, TextIO
 from uuid import UUID
 
 import anyio
+import psycopg
 from clickhouse_connect.driver.exceptions import ClickHouseError
 from langgraph.types import Command
 from pydantic import ValidationError
 
-from agent.app import App, connect_clickhouse, open_app, pending_review
+from agent.app import App, Knowledge, connect_clickhouse, open_app, open_knowledge, pending_review
 from agent.case import AlertRule, Decision
 from agent.config import Settings
 from agent.dossier import Dossier
 from agent.graph import thread_config
 from agent.mcp_server import serve_stdio
 from agent.pricing import format_usd
+from agent.rag.embeddings import EmbeddingError
+from agent.rag.evaluation import evaluate_retrieval, load_queries
+from agent.rag.indexer import KNOWLEDGE_DIR, index_knowledge
 from agent.store import CaseAlreadyDecidedError, CaseNotFoundError
-from agent.tools.registry import ClickHouseRunner, describe_validation_error, first_line
+from agent.tools.catalog import first_line
+from agent.tools.registry import ClickHouseRunner, describe_validation_error
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -54,6 +59,18 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     show.add_argument("case_id", type=UUID)
 
     commands.add_parser("mcp", help="serve the agent's read-only tools over MCP on stdio")
+
+    commands.add_parser(
+        "index-knowledge", help="embed agent/knowledge/*.md into the knowledge database"
+    )
+
+    commands.add_parser(
+        "eval-retrieval", help="measure knowledge search on agent/evals/retrieval.jsonl"
+    )
+
+    search = commands.add_parser("search", help="search the knowledge base like the agent does")
+    search.add_argument("query")
+    search.add_argument("--top-k", type=int, default=4)
 
     return parser.parse_args(argv)
 
@@ -199,6 +216,36 @@ def cmd_show(app: App, args: argparse.Namespace, out: TextIO) -> int:
     return EXIT_OK
 
 
+def cmd_index(knowledge: Knowledge, out: TextIO) -> int:
+    report = index_knowledge(KNOWLEDGE_DIR, knowledge.embedder, knowledge.index())
+    out.write(
+        f"{report.documents} documents, {report.chunks} chunks: {report.embedded} embedded, "
+        f"{report.unchanged} unchanged, {report.deleted} deleted\n"
+    )
+    return EXIT_OK
+
+
+def cmd_search(knowledge: Knowledge, args: argparse.Namespace, out: TextIO) -> int:
+    (vector,) = knowledge.embedder.embed([args.query])
+    for hit in knowledge.search().search_policies(vector, args.top_k):
+        out.write(f"{hit.score:.3f}  {hit.doc} / {hit.section}\n")
+    return EXIT_OK
+
+
+def cmd_eval_retrieval(knowledge: Knowledge, out: TextIO) -> int:
+    knowledge.embedder.embed(["warm up"])
+    report = evaluate_retrieval(load_queries(), knowledge.embedder, knowledge.search())
+    for result in report.results:
+        mark = f"#{result.rank}" if result.rank else "miss"
+        out.write(f"{mark:>5}  {result.ms:6.1f} ms  {result.expected:<36} {result.query}\n")
+    out.write(
+        f"\n{report.queries} queries: recall@1 {report.recall_at_1:.2f}, "
+        f"recall@3 {report.recall_at_3:.2f}, recall@5 {report.recall_at_5:.2f}, "
+        f"MRR {report.mrr:.2f}, median {report.median_ms:.1f} ms, max {report.max_ms:.1f} ms\n"
+    )
+    return EXIT_OK
+
+
 COMMANDS = {
     "cases": cmd_cases,
     "investigate": cmd_investigate,
@@ -215,6 +262,17 @@ def main(argv: Sequence[str] | None = None, out: TextIO = sys.stdout) -> int:
     except ValidationError as err:
         out.write(f"settings: {describe_validation_error(err)}\n")
         return EXIT_USAGE
+    if args.command in ("index-knowledge", "search", "eval-retrieval"):
+        try:
+            with open_knowledge(settings) as knowledge:
+                if args.command == "search":
+                    return cmd_search(knowledge, args, out)
+                if args.command == "eval-retrieval":
+                    return cmd_eval_retrieval(knowledge, out)
+                return cmd_index(knowledge, out)
+        except (EmbeddingError, psycopg.Error) as err:
+            out.write(f"knowledge base unavailable: {first_line(str(err))}\n")
+            return EXIT_ERROR
     if args.command == "mcp":
         client = connect_clickhouse(settings)
         try:

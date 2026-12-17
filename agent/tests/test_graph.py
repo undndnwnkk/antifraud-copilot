@@ -136,3 +136,20 @@ def test_paused_review_survives_a_restart(store: FixtureCaseStore, tmp_path: Pat
 
     assert investigator.runs == 1
     assert store.get_decision(CASE_ID) is not None
+
+
+def test_decided_case_goes_to_case_memory(store: FixtureCaseStore) -> None:
+    remembered: list[tuple[Case, Investigation | None, Decision]] = []
+
+    def remember(case: Case, investigation: Investigation | None, decision: Decision) -> None:
+        remembered.append((case, investigation, decision))
+
+    graph = build_graph(store, FakeInvestigator(), InMemorySaver(), remember)
+    start(graph)
+    assert remembered == []
+    graph.invoke(Command(resume=DECISION), thread_config(CASE_ID))
+
+    ((case, investigation, decision),) = remembered
+    assert case.case_id == CASE_ID
+    assert investigation is not None and investigation.dossier == DOSSIER
+    assert decision.action == "reject"

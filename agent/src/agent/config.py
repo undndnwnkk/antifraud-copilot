@@ -32,12 +32,22 @@ class Settings(BaseSettings):
     agent_max_steps: int = Field(default=12, ge=1)
     agent_max_tool_calls: int = Field(default=30, ge=1)
     agent_max_seconds: float = Field(default=300, gt=0)
+    knowledge_url: str = "postgresql://localhost:5433/knowledge"
+    knowledge_db_user: str = "knowledge"
+    knowledge_db_password: SecretStr
+    knowledge_ro_user: str = "knowledge_ro"
+    knowledge_ro_password: SecretStr
+    knowledge_connect_timeout_seconds: int = Field(default=5, gt=0)
+    knowledge_statement_timeout_ms: int = Field(default=2000, gt=0)
+    ollama_url: str = "http://localhost:11434"
+    embed_model: str = "bge-m3"
+    embed_timeout_seconds: float = Field(default=30, gt=0)
 
-    @field_validator("ch_url")
+    @field_validator("ch_url", "knowledge_url")
     @classmethod
     def reject_password_in_url(cls, url: str) -> str:
         if urlsplit(url).password is not None:
-            raise ValueError("CH_URL must not contain a password: set CH_AGENT_PASSWORD")
+            raise ValueError("URLs must not contain a password: set it in its own variable")
         return url
 
     @model_validator(mode="after")

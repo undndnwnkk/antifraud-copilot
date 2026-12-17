@@ -31,7 +31,7 @@ class Case(BaseModel):
     rule: AlertRule
 
     def scope(self) -> CaseScope:
-        return CaseScope(client_id=self.client_id, at=self.alert_ts)
+        return CaseScope(client_id=self.client_id, at=self.alert_ts, case_id=self.case_id)
 
 
 class Decision(BaseModel):
