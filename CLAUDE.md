@@ -12,6 +12,7 @@ Brief for AI assistants working in this repo. What the project is, architecture,
 - `agent/` — Python AI agent (LangGraph + Claude Agent SDK) that investigates cases: `config.py` (settings from env), `ch.py` (ClickHouse as `agent_ro`), `llm/` (`LLMProvider` protocol, provider-neutral types, Anthropic and Ollama providers, `make_provider`), `tools/`, `loop.py`, `graph.py`, `rag/`, `evals/`, `observability/`.
 - `agent/queries/` — the agent's read-only SQL catalog, one query per file, future agent tools; rules and benchmark in its README.
 - `generator/` — Python generator of synthetic payments.
+- `ui/` — analyst UI: React + Vite + TypeScript, `oidc-client-ts` for Keycloak (Auth Code + PKCE), talks only to the gateway (`src/api.ts`).
 - `api/` — API contracts: `case-api.openapi.yaml` (REST, also what the gateway exposes) and `events.md` (Kafka topics, keys, payloads).
 - `deploy/compose/` — local infra (docker compose) and Postgres init scripts.
 - `deploy/clickhouse/users.d/` — ClickHouse users from config: `agent.xml` defines the agent's read-only `agent_ro`, `ingest.xml` the ingest service's writer.
@@ -48,6 +49,7 @@ make knowledge-db          # create the knowledge database and roles in an exist
 make cases-db              # create the case_api role in an existing Postgres volume (safe to rerun)
 make index-knowledge       # embed agent/knowledge/*.md into pgvector; needs ollama serve and ollama pull bge-m3
 make eval-replay           # replay the recorded agent eval run, no services; live runs: agent eval-run (see agent/README.md)
+make ui-install ui-dev     # analyst UI on :5173 (npm ci, Vite); make ui-lint ui-test ui-build
 make obs-up                # Prometheus, Pushgateway, Grafana :3001, Langfuse :3000 (~3 GB RAM); make obs-down
 make migrate-create NAME=add_merchants   # new goose SQL migration in migrations/clickhouse/
 ```
@@ -71,6 +73,14 @@ make migrate-create NAME=add_merchants   # new goose SQL migration in migrations
 - **Models:** pydantic for data models (events, configs, DTOs), not dicts or bare dataclasses.
 - **Money:** `int` in kopecks, same as Go. Never `float` for amounts, not even in tests or JSON.
 - **Dependencies:** add only when used (`uv add <pkg>`, dev: `uv add --dev <pkg>`).
+
+## UI
+
+- **Stack:** React 19, Vite, TypeScript strict (`noUncheckedIndexedAccess`), ESLint with `typescript-eslint` strict and the React hooks rules, Vitest + Testing Library. npm with a committed `package-lock.json`; exact versions. TypeScript stays on 6.x until `typescript-eslint` supports 7.
+- **Auth:** `oidc-client-ts` against realm `antifraud`, client `analyst-ui` (public, PKCE S256, redirect back to the origin). The user lives in `sessionStorage`; tokens renew with the refresh token. Roles shown in the UI come from the gateway's `GET /api/me`; the UI only hides what the server would refuse anyway.
+- **Settings:** `VITE_API_URL`, `VITE_OIDC_AUTHORITY`, `VITE_OIDC_CLIENT_ID`, read from the repo's `.env` (`envDir: ".."`). Everything `VITE_*` ends up in the browser bundle: never a secret.
+- **Money:** amounts arrive as integer kopecks; `formatKopecks` formats them with `BigInt`, never with float division. Columns named `*_kopecks` in tool results are formatted that way.
+- **Data loading:** in `useEffect` with an `active` flag and a `version` counter to reload, not by calling a state-setting function from the effect (the React hooks lint rule refuses that).
 
 ## ClickHouse
 
@@ -137,6 +147,7 @@ make migrate-create NAME=add_merchants   # new goose SQL migration in migrations
 ```bash
 make lint test smoke       # smoke needs make up first
 make test-integration      # Go services against real Kafka, ClickHouse, Redis, Postgres, Keycloak
+make ui-lint ui-test       # when ui/ changed
 ```
 
 All of them must pass before you call a change done.

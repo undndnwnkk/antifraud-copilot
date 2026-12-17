@@ -12,7 +12,8 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 | 3 | The agent: typed tools, tool loop with streaming, `Dossier`, LangGraph review graph with `interrupt`, case store stub, `agent_ro` quota, MCP server | #2 |
 | 4 | RAG: 14 policy and typology documents, `bge-m3` embeddings via Ollama, pgvector `knowledge` database, `search_policies`, `search_similar_cases`, case memory, retrieval eval | #3 |
 | 5 | Evals from ground truth, recording and replay, CI on a small set, Ollama provider, Claude vs qwen3:8b, Prometheus/Grafana and Langfuse | #4 |
-| 6 | Go services ingest, scoring, case-api, gateway; generator to Kafka; Keycloak realm import; agent worker on case-api with client credentials | in progress |
+| 6 | Go services ingest, scoring, case-api, gateway; generator to Kafka; Keycloak realm import; agent worker on case-api with client credentials | #5 |
+| 7 | Analyst UI: React + Vite, Keycloak Auth Code + PKCE, case queue, dossier with evidence data, approve / reject | in progress |
 
 ### Phase 3 in detail
 
@@ -56,6 +57,14 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 - [x] Agent: case-api store with client credentials (token cached, refreshed on 401, retries on 502–504), `agent worker` on `case-events` with a per-run investigation budget.
 - [x] Review fixes: amounts capped at 10^13 kopecks, the spend check in exact 128-bit integer math in Go (the Lua script no longer turns amounts into doubles), a Redis error on one payment skips only that payment; tokens with the `agent` role never decide even if `analyst` is added; Kafka delivery timeout; the worker never reruns a paid investigation when storing it fails, investigates only `queued` cases and takes decisions from case-api.
 - [x] Tests: Go unit tests (rules on miniredis, auth with a test JWKS, HTTP roles and errors, gateway routing); Go integration tests (`make test-integration`) on real ClickHouse, Redis, Postgres, Kafka and Keycloak tokens; agent unit tests for the case-api client and the worker; `make smoke` checks the realm and the gateway's JWT handling.
+
+### Phase 7 in detail
+
+- [x] `ui/`: React 19 + Vite + TypeScript strict, `oidc-client-ts` sign-in with Auth Code + PKCE (client `analyst-ui`), tokens in `sessionStorage`, renewal with the refresh token, sign-out through Keycloak.
+- [x] Case queue by status with paging; case page with alert data, the agent's recommendation, scenario, risk, summary, evidence whose ref opens the tool result it rests on (payments the claim names are highlighted, `*_kopecks` columns shown as rubles with integer math), the agent's suggested checks, model, steps, time and cost; failed investigations say why.
+- [x] Decision panel: approve (legitimate) or reject (fraud) with a comment and a confirmation step, only for `analyst`; `auditor` reads only; ask the agent to investigate (again), and the page polls while the case is queued.
+- [x] 20 Vitest tests (API client, money formatting, routing, decision flow and role gating, dossier with evidence data, queue filters, sign-in screen); `make ui-lint ui-test ui-build`.
+- [x] Checked against the running stack on 2026-12-18 with a script that goes through the same steps as the browser: Keycloak refuses an authorization request without PKCE and a code with a wrong verifier (`invalid_grant`), gives tokens and a refresh token for the right verifier with CORS for `http://localhost:5173`; the gateway answers the preflight and `GET /api/me` and the queue with that token. A visual check in a browser was not done: the browser extension was not connected.
 
 ## Measurements
 
@@ -163,8 +172,8 @@ Setup: `claude-opus-5-5`, effort `medium`, automatic prompt caching, default dat
 
 ## Left
 
-- Phase 6: review, PR.
-- Phases 7–9: analyst UI, DevOps (Docker, Helm, kind, Terraform, CI), final README.
+- Phase 7: review, PR.
+- Phases 8–9: DevOps (Docker, Helm, kind, Terraform, CI), final README.
 
 ## Simplifications
 
