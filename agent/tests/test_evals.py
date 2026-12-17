@@ -1,15 +1,19 @@
+import argparse
+import io
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent.case import AlertRule, Case
+from agent.evals.commands import cmd_eval_compare
 from agent.evals.dataset import EvalCase, LabelledPayment, build_eval_set
 from agent.evals.metrics import build_report, score_case
 from agent.evals.recording import CaseRecord, ReplayProvider
-from agent.evals.runner import EvalRun, replay_eval, run_eval
+from agent.evals.runner import EvalRun, replay_eval, run_eval, save_run
 from agent.llm.base import (
     Completed,
     LLMError,
@@ -292,3 +296,24 @@ def test_an_empty_half_has_no_score() -> None:
     only_fraud = build_report("m", result.report.scores[:1])
     assert only_fraud.fraud_caught == 1.0
     assert only_fraud.legit_cleared is None
+
+
+def test_compare_titles_columns_by_run_name(tmp_path: Path) -> None:
+    first = run(
+        [
+            dossier("likely_fraud", "card_testing", 90, [101]),
+            dossier("likely_legit", "none", 10, []),
+        ],
+        Runner(),
+    )
+    second = first.model_copy(update={"name": "test-nothink"})
+    paths = [save_run(first, tmp_path), save_run(second, tmp_path)]
+    out = io.StringIO()
+
+    code = cmd_eval_compare(argparse.Namespace(runs=paths), out)
+
+    lines = out.getvalue().splitlines()
+    assert code == 0
+    assert lines[0] == "| metric | test | test-nothink |"
+    assert "| strict accuracy | 1.00 | 1.00 |" in lines
+    assert lines[-1] == "| cost | $0.0024 | $0.0024 |"
