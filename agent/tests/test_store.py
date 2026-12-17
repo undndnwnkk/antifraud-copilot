@@ -87,3 +87,12 @@ def test_decision_is_recorded_once(store: FixtureCaseStore) -> None:
     with pytest.raises(CaseAlreadyDecidedError):
         store.record_decision(UUID(int=2), DECISION.model_copy(update={"action": "approve"}))
     assert store.get_decision(UUID(int=2)) == DECISION
+
+
+def test_decision_file_is_created_exclusively(store: FixtureCaseStore, tmp_path: Path) -> None:
+    decision = tmp_path / "state" / str(UUID(int=3)) / "decision.json"
+    decision.parent.mkdir(parents=True)
+    decision.write_text(DECISION.model_dump_json())
+    with pytest.raises(CaseAlreadyDecidedError):
+        store.record_decision(UUID(int=3), DECISION.model_copy(update={"action": "approve"}))
+    assert store.get_decision(UUID(int=3)) == DECISION

@@ -1,6 +1,6 @@
 from pathlib import Path
 from typing import Protocol
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
@@ -78,9 +78,13 @@ class FixtureCaseStore:
 
     def record_decision(self, case_id: UUID, decision: Decision) -> None:
         self.get_case(case_id)
-        if self.get_decision(case_id) is not None:
-            raise CaseAlreadyDecidedError(f"case {case_id} already has a decision")
-        self._write(case_id, DECISION_FILE, decision.model_dump_json())
+        path = self._path(case_id, DECISION_FILE)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with path.open("x", encoding="utf-8") as out:
+                out.write(decision.model_dump_json())
+        except FileExistsError as err:
+            raise CaseAlreadyDecidedError(f"case {case_id} already has a decision") from err
 
     def get_decision(self, case_id: UUID) -> Decision | None:
         path = self._path(case_id, DECISION_FILE)
@@ -102,6 +106,6 @@ class FixtureCaseStore:
     def _write(self, case_id: UUID, name: str, body: str) -> None:
         path = self._path(case_id, name)
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
+        tmp = path.with_name(f"{path.name}.{uuid4().hex}.tmp")
         tmp.write_text(body, encoding="utf-8")
         tmp.replace(path)

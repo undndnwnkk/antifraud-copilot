@@ -35,12 +35,32 @@ def make_store(settings: Settings) -> FixtureCaseStore:
     return FixtureCaseStore(settings.case_alerts_path, settings.case_state_dir)
 
 
-def make_investigator(settings: Settings, client: Client, provider: LLMProvider) -> Investigator:
+class LazyClickHouse:
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+        self._client: Client | None = None
+
+    def get(self) -> Client:
+        if self._client is None:
+            self._client = connect_clickhouse(self._settings)
+        return self._client
+
+    def close(self) -> None:
+        if self._client is not None:
+            self._client.close()
+            self._client = None
+
+
+def make_investigator(
+    settings: Settings, client: Client | LazyClickHouse, provider: LLMProvider
+) -> Investigator:
     budget = Budget(max_steps=settings.agent_max_steps, max_seconds=settings.agent_max_seconds)
-    runner = ClickHouseRunner(client)
 
     def run(case: Case, on_event: EventSink) -> Investigation:
-        registry = Registry(runner, case.scope(), max_calls=settings.agent_max_tool_calls)
+        connected = client.get() if isinstance(client, LazyClickHouse) else client
+        registry = Registry(
+            ClickHouseRunner(connected), case.scope(), max_calls=settings.agent_max_tool_calls
+        )
         return investigate(case, provider, registry, budget, on_event)
 
     return run
@@ -59,7 +79,7 @@ class App:
 @contextmanager
 def open_app(settings: Settings) -> Iterator[App]:
     settings.case_state_dir.mkdir(parents=True, exist_ok=True)
-    client = connect_clickhouse(settings)
+    client = LazyClickHouse(settings)
     try:
         with closing(
             sqlite3.connect(settings.case_state_dir / CHECKPOINTS_FILE, check_same_thread=False)

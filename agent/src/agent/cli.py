@@ -7,6 +7,7 @@ from typing import Any, TextIO
 from uuid import UUID
 
 import anyio
+from clickhouse_connect.driver.exceptions import ClickHouseError
 from langgraph.types import Command
 from pydantic import ValidationError
 
@@ -17,8 +18,8 @@ from agent.dossier import Dossier
 from agent.graph import thread_config
 from agent.mcp_server import serve_stdio
 from agent.pricing import format_usd
-from agent.store import CaseNotFoundError
-from agent.tools.registry import ClickHouseRunner, describe_validation_error
+from agent.store import CaseAlreadyDecidedError, CaseNotFoundError
+from agent.tools.registry import ClickHouseRunner, describe_validation_error, first_line
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -224,6 +225,9 @@ def main(argv: Sequence[str] | None = None, out: TextIO = sys.stdout) -> int:
     try:
         with open_app(settings) as app:
             return COMMANDS[args.command](app, args, out)
-    except CaseNotFoundError as err:
+    except (CaseNotFoundError, CaseAlreadyDecidedError) as err:
         out.write(f"{err}\n")
+        return EXIT_ERROR
+    except ClickHouseError as err:
+        out.write(f"ClickHouse is unavailable: {first_line(str(err))}\n")
         return EXIT_ERROR
