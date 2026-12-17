@@ -23,4 +23,4 @@ FROM (
 )
 WHERE first_seen > {at:DateTime64(3, 'UTC')} - INTERVAL {hours:UInt16} HOUR
 ORDER BY first_seen, kind, entity
-LIMIT 300
+LIMIT 301

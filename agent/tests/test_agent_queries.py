@@ -1,5 +1,5 @@
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -7,6 +7,10 @@ from uuid import UUID
 
 import pytest
 from clickhouse_connect.driver.client import Client
+
+from agent.llm.base import ToolCall
+from agent.tools.models import CaseScope
+from agent.tools.registry import ClickHouseRunner, Registry
 
 QUERIES_DIR = Path(__file__).resolve().parents[1] / "queries"
 QUERY_NAMES = {
@@ -215,3 +219,61 @@ def test_query_reads_few_granules_by_client(
         first_key, parts, granules = primary_key.groups()
         assert first_key == "client_id", read
         assert int(granules) <= MAX_GRANULES_PER_PART * int(parts), read
+
+
+def registry_for(agent: Client, episode: Episode) -> Registry:
+    scope = CaseScope(client_id=episode.client_id, at=episode.end.replace(tzinfo=UTC))
+    return Registry(ClickHouseRunner(agent), scope)
+
+
+def tool_call(name: str, **arguments: object) -> ToolCall:
+    return ToolCall(id=f"call_{name}", name=name, arguments=arguments)
+
+
+@integration
+@pytest.mark.parametrize("name", sorted(QUERY_NAMES))
+def test_registry_parses_every_tool_on_live_data(
+    agent: Client, episodes: dict[FraudScenario, list[Episode]], name: str
+) -> None:
+    for scenario_episodes in episodes.values():
+        for episode in scenario_episodes:
+            outcome = registry_for(agent, episode).execute(tool_call(name, days=30))
+            if name == "velocity":
+                outcome = registry_for(agent, episode).execute(tool_call(name, minutes=60))
+            assert not outcome.is_error, outcome.text
+            assert outcome.result is not None
+
+
+@integration
+def test_registry_history_contains_the_episode(
+    agent: Client, episodes: dict[FraudScenario, list[Episode]]
+) -> None:
+    for scenario_episodes in episodes.values():
+        for episode in scenario_episodes:
+            outcome = registry_for(agent, episode).execute(tool_call("client_history", days=7))
+            assert outcome.result is not None, outcome.text
+            assert episode.payment_ids & outcome.result.payment_ids, episode.case_id
+
+
+@integration
+def test_registry_velocity_catches_card_testing(
+    agent: Client, episodes: dict[FraudScenario, list[Episode]]
+) -> None:
+    for episode in episodes[FraudScenario.CARD_TESTING]:
+        outcome = registry_for(agent, episode).execute(tool_call("velocity", minutes=30))
+        assert outcome.result is not None, outcome.text
+        (row,) = outcome.result.rows
+        values = dict(zip(outcome.result.columns, row, strict=True))
+        declined = values["declined_cnt"]
+        assert isinstance(declined, int)
+        assert declined >= episode.declined, episode.case_id
+
+
+@integration
+def test_registry_in_then_out_cites_money_mule_payments(
+    agent: Client, episodes: dict[FraudScenario, list[Episode]]
+) -> None:
+    for episode in episodes[FraudScenario.MONEY_MULE]:
+        outcome = registry_for(agent, episode).execute(tool_call("in_then_out", days=2, hours=24))
+        assert outcome.result is not None, outcome.text
+        assert episode.payment_ids & outcome.result.payment_ids, episode.case_id

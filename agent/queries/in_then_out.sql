@@ -31,4 +31,4 @@ WHERE o.ts > i.ts
 GROUP BY i.id, i.ts, i.amount_kopecks
 HAVING out_kopecks * 10 >= in_kopecks * 8
 ORDER BY in_ts
-LIMIT 300
+LIMIT 301
