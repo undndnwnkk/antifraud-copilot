@@ -2,15 +2,17 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 
 	"github.com/joho/godotenv"
 
-	"github.com/undndnwnkk/antifraud-copilot/internal/platform/health"
+	"github.com/undndnwnkk/antifraud-copilot/internal/gateway"
+	"github.com/undndnwnkk/antifraud-copilot/internal/platform/auth"
+	"github.com/undndnwnkk/antifraud-copilot/internal/platform/envconfig"
 	"github.com/undndnwnkk/antifraud-copilot/internal/platform/httpserver"
 	"github.com/undndnwnkk/antifraud-copilot/internal/platform/logging"
 )
@@ -33,16 +35,27 @@ func main() {
 func run(log *slog.Logger) error {
 	_ = godotenv.Load()
 
-	cfg, err := httpserver.LoadConfig(defaultPort)
+	httpCfg, err := httpserver.LoadConfig(defaultPort)
 	if err != nil {
 		return err
+	}
+	var r envconfig.Reader
+	authCfg := auth.LoadConfig(&r)
+	cfg, cfgErr := gateway.LoadConfig(&r)
+	if err := r.Err(); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	if cfgErr != nil {
+		return fmt.Errorf("config: %w", cfgErr)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	mux := http.NewServeMux()
-	health.Register(mux)
-
-	return httpserver.Run(ctx, cfg, mux, log)
+	verifier, err := auth.NewVerifier(ctx, authCfg, log)
+	if err != nil {
+		return err
+	}
+	log.Info("starting", "case_api", cfg.CaseAPIURL.String(), "issuer", authCfg.Issuer)
+	return httpserver.Run(ctx, httpCfg, gateway.NewHandler(cfg, verifier, log), log)
 }
