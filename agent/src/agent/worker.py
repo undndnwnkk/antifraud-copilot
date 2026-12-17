@@ -168,8 +168,14 @@ class Worker:
                 self._sleep(2.0**attempt)
         return Outcome.SKIPPED
 
-    def run(self, source: EventSource, stopped: Callable[[], bool]) -> None:
+    def run(
+        self,
+        source: EventSource,
+        stopped: Callable[[], bool],
+        heartbeat: Callable[[], None] = lambda: None,
+    ) -> None:
         while not stopped():
+            heartbeat()
             message = source.poll(1.0)
             if message is None:
                 continue

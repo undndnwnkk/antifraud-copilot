@@ -220,8 +220,10 @@ def test_run_stops_when_the_budget_is_used_up_and_leaves_the_request(tmp_path: P
     source = Source(
         [b"not json", REQUESTED.model_dump_json().encode(), other.model_dump_json().encode()]
     )
-    s.worker.run(source, source.empty)
+    beats: list[int] = []
+    s.worker.run(source, source.empty, lambda: beats.append(1))
     assert source.committed == [0, 1]
+    assert len(beats) >= 2
     assert s.worker.investigated == 1
 
 

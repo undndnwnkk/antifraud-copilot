@@ -301,7 +301,8 @@ def run_worker(settings: Settings, args: argparse.Namespace, out: TextIO) -> int
                 f"up to {limit} investigations\n"
             )
             out.flush()
-            worker.run(consumer, stop.is_set)
+            beat = api_settings.agent_heartbeat_file
+            worker.run(consumer, stop.is_set, (lambda: beat.touch()) if beat else (lambda: None))
             out.write(f"worker stopped after {worker.investigated} investigations\n")
     finally:
         consumer.close()
