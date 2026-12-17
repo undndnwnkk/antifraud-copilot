@@ -12,6 +12,7 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 | 3 | The agent: typed tools, tool loop with streaming, `Dossier`, LangGraph review graph with `interrupt`, case store stub, `agent_ro` quota, MCP server | #2 |
 | 4 | RAG: 14 policy and typology documents, `bge-m3` embeddings via Ollama, pgvector `knowledge` database, `search_policies`, `search_similar_cases`, case memory, retrieval eval | #3 |
 | 5 | Evals from ground truth, recording and replay, CI on a small set, Ollama provider, Claude vs qwen3:8b, Prometheus/Grafana and Langfuse | #4 |
+| 6 | Go services ingest, scoring, case-api, gateway; generator to Kafka; Keycloak realm import; agent worker on case-api with client credentials | in progress |
 
 ### Phase 3 in detail
 
@@ -41,6 +42,19 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 - [x] CI (`.github/workflows/agent-eval.yml`) replays two fraud and two legit cases of the recorded Claude run; no API key, ClickHouse or Ollama.
 - [x] Prometheus metrics pushed to a Pushgateway and Langfuse traces, both off unless configured; `make obs-up` starts Prometheus, Pushgateway, Grafana with an agent dashboard and a self-hosted Langfuse v4. Checked live on 2026-12-17: a scripted investigation with real ClickHouse tools arrived in Pushgateway, Prometheus, a Grafana query and Langfuse (one agent observation with two generations and two tool observations, cost $0.006 per generation as computed from tokens).
 - [x] qwen3:8b runs on the same 12 cases, with and without thinking, and a comparison table (below).
+
+### Phase 6 in detail
+
+- [x] Shared Go platform: env config reader, retry with backoff, Kafka consumer loop on franz-go (manual commits after the work, rebalance blocked during a batch), producer, DLQ with origin headers, JWT verification via Keycloak JWKS.
+- [x] Payment event contract (`internal/payment`, `api/events.md`): validation, key must equal `client_id`, IANA `client_timezone`.
+- [x] ingest: `payments` → ClickHouse as its own user `ingest` (`SELECT, INSERT` on `payments` only); idempotent by payment id (lookup by `client_id, id` before insert, lookup and insert retried together); invalid records to `payments.dlq`.
+- [x] scoring: the generator's three rules on Redis, one Lua script per payment (spend sum and count, device set, 10-minute window as a sorted set), result stored per payment, so a redelivery returns the same rules and counts nothing twice; alerts to `alerts` with the generator's UUIDv5 ids.
+- [x] case-api: Postgres `cases` schema (cases, investigations, decisions, outbox) as role `case_api`; cases from `alerts` (`ON CONFLICT DO NOTHING`, bad alerts to `alerts.dlq`); REST with roles; every change writes its event to the outbox in the same transaction, a relay publishes it to `case-events`.
+- [x] gateway: JWT via JWKS, only the analyst calls are routed, `analyst` decides and asks for investigations, `auditor` reads, the agent's token is refused; CORS for the UI, security headers, `GET /api/me`.
+- [x] Keycloak realm `antifraud` imported from `deploy/keycloak/antifraud-realm.json` with secrets from env: roles, PKCE client for the UI, confidential agent client with a service account, dev-only password-grant client; tokens carry `aud: antifraud-api`.
+- [x] Generator `--sink kafka`: payments in time order, key `client_id`, labels still to ClickHouse.
+- [x] Agent: case-api store with client credentials (token cached, refreshed on 401, retries on 502–504), `agent worker` on `case-events` with a per-run investigation budget.
+- [x] Tests: Go unit tests (rules on miniredis, auth with a test JWKS, HTTP roles and errors, gateway routing); Go integration tests (`make test-integration`) on real ClickHouse, Redis, Postgres, Kafka and Keycloak tokens; agent unit tests for the case-api client and the worker; `make smoke` checks the realm and the gateway's JWT handling.
 
 ## Measurements
 
@@ -83,6 +97,29 @@ Same 12 cases and tools. qwen3:8b runs through Ollama on the integrated GPU (Rad
 - Without thinking, 5 cases stopped with no streamed chunk for 300 s (prompt processing of the tool results) and 2 used up the 1200 s budget. Of the 5 dossiers, 4 are `likely_legit` (3 right, 1 an ATO episode); the fifth is `needs_review` / card_testing on a card testing episode. Only the ATO dossier cited any payment of the fraud episode (a third of them).
 - Conclusion: on this hardware an 8B local model is neither fast nor accurate enough to investigate; it stays an option for offline development of the loop, and the agent runs on Claude. A larger local model or a discrete GPU needs its own run.
 
+### Pipeline through Kafka (2026-12-17)
+
+Seed 42, 1,000 clients, 30 days (the same dataset as `make gen`). Every service runs once on the benchmark laptop
+against the compose infra, polls up to 1,000 records per batch; rates are taken from the services' batch logs,
+from the first batch to the last.
+
+| step | result |
+|---|---|
+| generator `--sink kafka` | 63,793 payments sent in 1.21 s (sink stage) |
+| ingest | 63,793 rows in ClickHouse, `uniqExact(id)` = 63,793; 65 batches in 5.5 s, about 11,400 payments/s after the first batch |
+| `client_daily` | `sum(total_cnt)` = 57,138 = outgoing payments in `payments` |
+| ingest, whole topic replayed from offset 0 | 0 inserted, 63,793 recognised as duplicates |
+| scoring | 65 batches in 2.3 s, about 27,800 payments/s |
+| scoring vs the generator's offline detector | 1,229 alerts each; 0 missing, 0 extra, 0 differing in payment, client, rule or time (1,207 amount_spike, 15 burst, 7 new_device_at_night) |
+| case-api | 1,229 alerts → 1,229 cases, all `case.created` events relayed |
+| bad payment | went to `payments.dlq` with `dlq-error: invalid payment: invalid UUID length: 1` and its origin offset |
+
+End to end on one case (`8cfb1806`, an ATO episode): the analyst asked for an investigation through the gateway,
+the worker took the request from `case-events`, ran the investigation with `qwen3:1.7b` (no thinking; chosen to
+test the plumbing without API cost) and stored it in case-api: failed, the 300 s budget used up after 10 tool
+calls, which is the small model's quality, not the pipeline's. The analyst rejected the case through the gateway,
+the worker resumed the review graph and the case appeared in `case_memory`.
+
 ### Knowledge search (2026-12-17)
 
 Setup: `bge-m3` in Ollama on the CPU of the benchmark machine (no GPU), pgvector 0.8.1 in Postgres 18 in Docker, 64 chunks from 14 documents. `agent eval-retrieval`: each query is embedded and searched once after one warm-up embedding; a hit is the expected document among the top distinct documents.
@@ -123,7 +160,7 @@ Setup: `claude-opus-5-5`, effort `medium`, automatic prompt caching, default dat
 
 ## Left
 
-- Phase 6: Go services ingest, scoring, case-api, gateway; generator to Kafka; the agent on the real case-api with Client Credentials.
+- Phase 6: review, PR.
 - Phases 7–9: analyst UI, DevOps (Docker, Helm, kind, Terraform, CI), final README.
 
 ## Simplifications
@@ -131,7 +168,16 @@ Setup: `claude-opus-5-5`, effort `medium`, automatic prompt caching, default dat
 - Local model on an integrated GPU: `qwen3:8b` with an 8k context takes about 7 GB of shared RAM and writes about 3.5 tokens/s; flash attention is off because it crashes ROCm on gfx1035. A run with a 12k context exhausted the 15 GB machine (kernel OOM) on 2026-12-17, so the eval runs with one model loaded, 4 CPU threads, the infra trimmed to ClickHouse and Postgres, and a watchdog that stops Ollama below 1.2 GB of free memory.
 - The observability stack is a separate compose project and cannot run next to the local chat model on this machine.
 - Tool calls of one turn run one after another, not in parallel: `Registry` numbers refs in call order, and each query takes about 10 ms. The ClickHouse client itself runs without sessions and takes concurrent queries (the MCP server relies on it).
-- The case store is JSON files next to a SQLite checkpointer; case-api with Postgres replaces it in phase 6.
+- The fixture case store (JSON files) stays for the CLI and the evals; the running system uses case-api. The worker keeps its LangGraph checkpoints in a local SQLite file: a restarted worker without it still remembers decided cases, but needs a new investigation request for a case it lost.
+- The outbox lives in case-api, not in ingest: ingest writes to ClickHouse, which has no transactions to share with an outbox table. Ingest gets idempotency and a DLQ instead.
+- Published outbox rows are never deleted (`case_api` has no `DELETE`); a cleanup job is left for later. The relay keeps per-case event order with one case-api instance; several relays could interleave the batches of one case.
+- Case lists page with `limit` and `offset`, not a cursor.
+- ClickHouse writes the source rows of an insert before it pushes them to `client_daily_mv`. If the push fails, ingest's retry finds the ids stored and skips them, so `client_daily` can miss rows. It happened once, while the `ingest` user lacked `SELECT`; with the grant fixed the counts match.
+- The payment event carries the client's time zone (`client_timezone`) instead of scoring looking up a client registry; scoring's state expires 90 days after the last payment of a client (wall clock), the rules themselves use payment time.
+- `AUTO_INVESTIGATE` is off: an analyst starts each investigation, so a burst of alerts cannot spend the LLM budget. The worker also stops after `AGENT_WORKER_MAX_INVESTIGATIONS`.
+- Realm client `antifraud-dev` allows the password grant for local scripts and tests; it must not exist outside a dev realm.
+- The Go services log batch statistics but do not export Prometheus metrics yet.
+- On 2026-12-17 an old generator test that used `--sink kafka` as an example of an unknown flag ran the new Kafka sink for real and emptied the local ClickHouse dataset. The dataset is deterministic, so it was restored by sending seed 42 through Kafka again (the measurements above); the test now uses an invalid value.
 - The MCP server takes any `client_id`: it is meant for an analyst's own MCP client and still runs as `agent_ro` under the quota. It is not exposed over the network.
 - `agent mcp` reads the same settings as the agent, so LLM settings must be present even though it does not call the LLM.
 - The MCP server serves only the six SQL tools, not the knowledge search.

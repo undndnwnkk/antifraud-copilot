@@ -58,6 +58,25 @@ uv run --directory agent agent show <case_id>             # case, investigation 
 `approve` means the payment is legitimate, `reject` means fraud is confirmed. Needs `make up migrate gen`
 and `ANTHROPIC_API_KEY`.
 
+## Worker on case-api
+
+`agent worker` (or `make worker`) is the agent in the running system. It reads `case-events` from Kafka (group
+`agent`) and works on real cases through case-api, signed in to Keycloak as client `antifraud-agent` with client
+credentials (`AGENT_CLIENT_SECRET`); its token has only the role `agent`, which can read cases and attach dossiers,
+never decide.
+
+- `case.investigation_requested` (an analyst pressed investigate, or `AUTO_INVESTIGATE=true` in case-api): the
+  review graph runs the investigation and stores it in case-api (`PUT /cases/{id}/investigation`), then waits in
+  `human_review`. A repeated request starts the case over.
+- `case.decided`: the decision comes from case-api, the graph resumes, checks that case-api holds the same
+  decision and adds the case to case memory. A case decided without an investigation goes to memory too.
+- Every investigation costs LLM tokens, so a run stops after `AGENT_WORKER_MAX_INVESTIGATIONS` (default 10, or
+  `--max-investigations N`) and leaves the next request uncommitted for the next run. Unreadable events are
+  skipped; case-api errors are retried three times, then the event is skipped and logged.
+
+The CLI commands `cases`, `investigate`, `decide` and `show` use the fixture store by default; `CASE_STORE=api`
+points them at case-api too (`decide` then only works for decisions already made in case-api).
+
 ## Knowledge base (RAG)
 
 The agent has two more tools next to the SQL ones:
@@ -219,6 +238,14 @@ token `usage`. A failed tool result goes back with `is_error`.
 | `OLLAMA_REQUEST_SECONDS` | no, 600 | total time one Ollama request may take |
 | `CH_CONNECT_TIMEOUT_SECONDS` | no, 5 | ClickHouse connect timeout |
 | `CH_SEND_RECEIVE_TIMEOUT_SECONDS` | no, 10 | ClickHouse read timeout; the server stops queries at 5 s |
+| `CASE_STORE` | no, `fixtures` | `fixtures` or `api` (case-api); the worker always uses `api` |
+| `CASE_API_URL` | no, `http://localhost:8083` | case-api |
+| `CASE_API_TIMEOUT_SECONDS` | no, 10 | timeout of one case-api or Keycloak request |
+| `OIDC_ISSUER` | no, `http://localhost:8180/realms/antifraud` | Keycloak realm; the token URL is derived from it |
+| `AGENT_CLIENT_ID` / `AGENT_CLIENT_SECRET` | secret with `api` | the agent's Keycloak client |
+| `KAFKA_BROKERS` | no, `localhost:9092` | Kafka for the worker |
+| `AGENT_WORKER_GROUP` | no, `agent` | the worker's consumer group |
+| `AGENT_WORKER_MAX_INVESTIGATIONS` | no, 10 | investigations per worker run; 0 investigates nothing |
 | `CASE_ALERTS_PATH` | no, `generator/data/alerts.jsonl` | alerts that become cases in the fixture store |
 | `CASE_STATE_DIR` | no, `agent/data/cases` | where investigations and decisions are written |
 | `AGENT_MAX_STEPS` | no, 12 | model turns per investigation |

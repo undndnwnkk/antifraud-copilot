@@ -25,6 +25,7 @@ From `generator/` the same command is `uv run generator [flags]` (or `uv run pyt
 | `--ch-url`      | `CLICKHOUSE_*` env  | `http://user@host:8123/database`, see below                |
 | `--alerts`      | `data/alerts.jsonl` | where alerts go, as JSON Lines (gitignored)                |
 | `--dry-run`     | off                 | skip ClickHouse entirely                                   |
+| `--sink`        | `clickhouse`        | `kafka` sends payments to topic `payments` (`KAFKA_BROKERS`) in time order, key `client_id`, with the client's time zone; labels still go to ClickHouse |
 
 Exit codes: 0 done, 1 ClickHouse error (one line on stderr, no traceback), 2 bad flags or settings.
 

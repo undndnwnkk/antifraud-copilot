@@ -1,0 +1,195 @@
+openapi: 3.1.0
+info:
+  title: case-api
+  version: 0.1.0
+  description: |
+    Antifraud cases. Every call needs a Keycloak access token of realm `antifraud` with audience
+    `antifraud-api`. Roles: `analyst` reads, asks for investigations and decides; `auditor` reads;
+    `agent` (the AI agent's service account) reads and attaches dossiers, never decides.
+    The gateway (port 8080) exposes the analyst calls under `/api`, plus `GET /api/me`;
+    `PUT /cases/{id}/investigation` is internal and not routed through the gateway.
+servers:
+  - url: http://localhost:8083
+    description: case-api
+  - url: http://localhost:8080/api
+    description: gateway, analyst and auditor calls only
+security:
+  - bearer: []
+paths:
+  /cases:
+    get:
+      summary: List cases, newest alert first
+      description: "Roles: analyst, auditor, agent."
+      parameters:
+        - {name: status, in: query, schema: {$ref: "#/components/schemas/Status"}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
+      responses:
+        "200":
+          description: A page of cases
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cases, limit, offset]
+                properties:
+                  cases: {type: array, items: {$ref: "#/components/schemas/Summary"}}
+                  limit: {type: integer}
+                  offset: {type: integer}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /cases/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: A case with its dossier and decision
+      description: "Roles: analyst, auditor, agent."
+      responses:
+        "200":
+          description: The case
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Detail"}
+        "404": {$ref: "#/components/responses/Error"}
+  /cases/{id}/investigate:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      summary: Ask the agent to investigate (again)
+      description: "Role: analyst. Queues the case and emits case.investigation_requested."
+      responses:
+        "202":
+          description: Queued
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Summary"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /cases/{id}/investigation:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    put:
+      summary: Attach the agent's investigation
+      description: |
+        Role: agent. The body is the agent's `Investigation` (agent/src/agent/loop.py), at most 2 MiB;
+        case-api checks `case_id`, `status`, `model` and, for a completed one, the dossier's recommendation,
+        scenario, risk score and summary, and stores the whole document. Replaces an earlier one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Investigation"}
+      responses:
+        "200":
+          description: Stored, the case is in review
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Summary"}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "413": {$ref: "#/components/responses/Error"}
+  /cases/{id}/decision:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      summary: Approve or reject the case
+      description: |
+        Role: analyst. `approve` = the payment is legitimate, `reject` = fraud confirmed. The analyst is
+        taken from the token (`preferred_username`). One decision per case.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action: {type: string, enum: [approve, reject]}
+                comment: {type: string, maxLength: 1000}
+      responses:
+        "200":
+          description: Decided
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Detail"}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer, bearerFormat: JWT}
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, message]
+            properties:
+              error: {type: string, examples: [invalid, unauthorized, forbidden, not_found, decided, too_large]}
+              message: {type: string}
+  schemas:
+    Status:
+      type: string
+      enum: [new, queued, in_review, approved, rejected]
+    Summary:
+      type: object
+      required: [id, payment_id, client_id, rule, alert_ts, status, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        payment_id: {type: string, format: uuid}
+        client_id: {type: string, format: uuid}
+        rule: {type: string, enum: [amount_spike, new_device_at_night, burst]}
+        alert_ts: {type: string, format: date-time}
+        status: {$ref: "#/components/schemas/Status"}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        investigation_status: {type: [string, "null"], enum: [completed, failed, null]}
+        recommendation: {type: [string, "null"], enum: [likely_fraud, needs_review, likely_legit, null]}
+        scenario: {type: [string, "null"]}
+        risk_score: {type: [integer, "null"], minimum: 0, maximum: 100}
+        decision: {type: [string, "null"], enum: [approve, reject, null]}
+    Detail:
+      allOf:
+        - $ref: "#/components/schemas/Summary"
+        - type: object
+          properties:
+            investigation:
+              oneOf: [{$ref: "#/components/schemas/Investigation"}, {type: "null"}]
+            decision_details:
+              oneOf:
+                - type: "null"
+                - type: object
+                  required: [action, analyst, comment, decided_at]
+                  properties:
+                    action: {type: string, enum: [approve, reject]}
+                    analyst: {type: string}
+                    comment: {type: string}
+                    decided_at: {type: string, format: date-time}
+    Investigation:
+      type: object
+      required: [case_id, status, model]
+      properties:
+        case_id: {type: string, format: uuid}
+        status: {type: string, enum: [completed, failed]}
+        model: {type: string}
+        failure: {type: [string, "null"]}
+        dossier:
+          type: [object, "null"]
+          properties:
+            recommendation: {type: string, enum: [likely_fraud, needs_review, likely_legit]}
+            scenario: {type: string, enum: [card_testing, ato, money_mule, other, none]}
+            risk_score: {type: integer, minimum: 0, maximum: 100}
+            summary: {type: string}
+            evidence:
+              type: array
+              items:
+                type: object
+                properties:
+                  ref: {type: string}
+                  claim: {type: string}
+                  payment_ids: {type: array, items: {type: string, format: uuid}}
+            next_steps: {type: array, items: {type: string}}
+      additionalProperties: true
