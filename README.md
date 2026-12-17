@@ -39,7 +39,7 @@ cp .env.example .env && make up && make smoke
 
 Create the ClickHouse schema with `make migrate` (goose; safe to rerun, `make migrate-status` shows what is applied), then fill it with synthetic payments (requires [uv](https://docs.astral.sh/uv/)): `make gen`. It prints a report and is safe to rerun: the tables are emptied before each write. See [generator/README.md](generator/README.md) for flags.
 
-Changed DB credentials in `.env` after the first `make up`? Run `make clean && make up && make migrate` (deletes volumes): the Postgres init scripts run only on an empty volume. Volume from before the knowledge base (phase 4)? `make up knowledge-db migrate` adds the `knowledge` database without deleting anything.
+Changed DB credentials in `.env` after the first `make up`? Run `make clean && make up && make migrate` (deletes volumes): the Postgres init scripts run only on an empty volume. Volume from before the knowledge base (phase 4)? Postgres moved from the Alpine image (musl) to the pgvector image (glibc), which sorts text differently, so either start clean (`make clean && make up && make migrate && make gen`, deletes volumes) or keep the volume and run `make up knowledge-db migrate`, then `REINDEX DATABASE` in `cases` and `keycloak` (`docker exec postgres psql -U antifraud -d keycloak -c 'REINDEX DATABASE keycloak'`).
 
 The agent's knowledge base needs a local [Ollama](https://ollama.com) with the embedding model: `ollama serve`, `ollama pull bge-m3`, then `make index-knowledge`.
 

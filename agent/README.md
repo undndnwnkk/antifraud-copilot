@@ -66,20 +66,29 @@ The agent has two more tools next to the SQL ones:
   and time signals.
 - `search_similar_cases` searches past cases an analyst has decided: the graph's last node,
   `remember_case`, embeds the dossier summary, the rule, the scenario and the analyst's action into
-  `case_memory` after each decision. The current case is excluded. Only analyst decisions get there,
-  never fraud labels.
+  `case_memory` after each decision. Cases of the same client are excluded, so a sibling alert of
+  the same episode cannot hand the agent its earlier decision. Only analyst decisions get there,
+  never fraud labels. The agent does see other clients' case summaries: that is the point of
+  precedent, and the summaries stay inside the bank's own analyst tooling.
+- Knowledge results are context, not evidence: they are marked `"source": "knowledge"`, and a
+  dossier must cite at least one result with this client's data.
 
 Both embed the query with `bge-m3` through a local Ollama (`/api/embed`, 1024 dimensions, retries with
 backoff on connection errors and 5xx) and search pgvector in the `knowledge` database of the shared
-Postgres (cosine distance, HNSW index). The agent reads as `knowledge_ro`, which has `SELECT` only;
-indexing and case memory write as the owner `knowledge`. A failure of Ollama or Postgres is an error
-result for the model, not a crash; a failed case memory write is logged and does not undo the
-decision.
+Postgres (cosine distance, HNSW index). Three roles: `knowledge_ro` (`SELECT` only) for the agent's
+searches, `knowledge_memory` (`SELECT, INSERT, UPDATE` on `case_memory` only) for `remember_case`,
+and the owner `knowledge` for migrations and indexing; the agent process needs the owner password
+only for `index-knowledge`. Searches embed the query with a short timeout
+(`EMBED_QUERY_TIMEOUT_SECONDS`, two attempts) so a hung Ollama does not eat the investigation's
+time budget; indexing waits longer. A dropped Postgres connection is reopened on the next call. A
+failure of Ollama or Postgres is an error result for the model, not a crash; a failed case memory
+write is logged and does not undo the decision.
 
 Documents are split by `##` sections (long sections by paragraphs, up to 1,500 characters); each
 chunk is embedded with its document title and section. `agent index-knowledge` (or
-`make index-knowledge`) embeds only chunks whose text changed and deletes chunks of removed sections,
-so it is safe to rerun after editing a document.
+`make index-knowledge`) embeds only chunks whose text or embedding model changed and deletes chunks
+of removed sections, so it is safe to rerun after editing a document or switching `EMBED_MODEL`. It
+refuses to run when the directory is missing or has no sections, instead of emptying the index.
 
 ```bash
 ollama serve & ollama pull bge-m3
@@ -134,11 +143,15 @@ token `usage`. A failed tool result goes back with `is_error`.
 | `AGENT_MAX_TOOL_CALLS` | no, 30 | tool calls per investigation |
 | `AGENT_MAX_SECONDS` | no, 300 | wall time per investigation |
 | `KNOWLEDGE_URL` | no, `postgresql://localhost:5433/knowledge` | knowledge database, no user or password |
-| `KNOWLEDGE_DB_USER` / `KNOWLEDGE_DB_PASSWORD` | password yes | owner: indexing and case memory |
+| `KNOWLEDGE_DB_USER` / `KNOWLEDGE_DB_PASSWORD` | password for indexing | owner: migrations and `index-knowledge` |
 | `KNOWLEDGE_RO_USER` / `KNOWLEDGE_RO_PASSWORD` | password yes | read-only user for the agent's searches |
+| `KNOWLEDGE_MEMORY_USER` / `KNOWLEDGE_MEMORY_PASSWORD` | password yes | writes `case_memory` after a decision |
+| `KNOWLEDGE_CONNECT_TIMEOUT_SECONDS` | no, 5 | Postgres connect timeout |
+| `KNOWLEDGE_STATEMENT_TIMEOUT_MS` | no, 2000 | Postgres statement timeout |
 | `OLLAMA_URL` | no, `http://localhost:11434` | Ollama for embeddings |
 | `EMBED_MODEL` | no, `bge-m3` | embedding model, 1024 dimensions |
-| `EMBED_TIMEOUT_SECONDS` | no, 30 | timeout of one embedding request |
+| `EMBED_TIMEOUT_SECONDS` | no, 30 | timeout of one embedding request when indexing |
+| `EMBED_QUERY_TIMEOUT_SECONDS` | no, 10 | timeout of one query embedding during an investigation |
 
 Secrets have no defaults, and empty values count as unset. `repr(settings)` masks them.
 

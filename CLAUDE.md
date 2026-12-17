@@ -73,9 +73,10 @@ make migrate-create NAME=add_merchants   # new goose SQL migration in migrations
 
 ## Knowledge base (pgvector)
 
-- **Database.** `knowledge` in the shared Postgres (image `pgvector/pgvector`), separate from `cases` (case-api) and `keycloak`. Owner `KNOWLEDGE_DB_USER` indexes and writes case memory; the agent searches as `KNOWLEDGE_RO_USER` with `SELECT` only. Created by `deploy/compose/postgres/init/02-create-knowledge-db.sh` on an empty volume, or by `make knowledge-db` on an existing one. Schema only in `migrations/knowledge/` (`-- +goose ENVSUB ON` for the read-only role's grants).
+- **Database.** `knowledge` in the shared Postgres (image `pgvector/pgvector`), separate from `cases` (case-api) and `keycloak`. Owner `KNOWLEDGE_DB_USER` runs migrations and indexing; the agent searches as `KNOWLEDGE_RO_USER` (`SELECT` only) and writes case memory after a decision as `KNOWLEDGE_MEMORY_USER` (`SELECT, INSERT, UPDATE` on `case_memory` only). Created by `deploy/compose/postgres/init/02-create-knowledge-db.sh` on an empty volume, or by `make knowledge-db` on an existing one. Schema only in `migrations/knowledge/` (`-- +goose ENVSUB ON` for the roles' grants).
 - **Embeddings.** `bge-m3` through a local Ollama, 1024 dimensions; the column is `vector(1024)`, so changing the model means a new migration and a full reindex. Integration tests need Ollama running with the model pulled.
-- **Case memory** holds only analyst-decided cases (dossier summary + decision). Never put `antifraud_truth` labels there: evals would leak answers into the agent's context.
+- **Case memory** holds only analyst-decided cases (dossier summary + decision); searches exclude the current client. Never put `antifraud_truth` labels there: evals would leak answers into the agent's context.
+- **Evidence.** Knowledge results carry `source = "knowledge"`; a dossier must cite at least one result with the client's own data.
 
 ## Never
 
