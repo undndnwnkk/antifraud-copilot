@@ -61,6 +61,8 @@ def evaluate_retrieval(
     search: KnowledgeSearch,
     clock: Callable[[], float] = time.perf_counter,
 ) -> RetrievalReport:
+    if not queries:
+        raise ValueError("the retrieval set is empty")
     results: list[QueryResult] = []
     for item in queries:
         started = clock()

@@ -33,7 +33,7 @@ class Embedder:
 class Search:
     def __init__(self, error: Exception | None = None) -> None:
         self._error = error
-        self.excluded: list[UUID | None] = []
+        self.excluded: list[UUID] = []
 
     def search_policies(self, vector: Sequence[float], limit: int) -> list[PolicyHit]:
         if self._error:
@@ -49,9 +49,9 @@ class Search:
         ][:limit]
 
     def search_cases(
-        self, vector: Sequence[float], limit: int, exclude_case_id: UUID | None
+        self, vector: Sequence[float], limit: int, exclude_client_id: UUID
     ) -> list[CaseHit]:
-        self.excluded.append(exclude_case_id)
+        self.excluded.append(exclude_client_id)
         return [
             CaseHit(
                 case_id=UUID(int=9),
@@ -67,14 +67,25 @@ class Search:
         ]
 
 
-class NoRunner:
+class VelocityRunner:
     def rows(self, sql: str, parameters: Mapping[str, object]) -> list[dict[str, Any]]:
-        raise AssertionError("no SQL in these tests")
+        return [
+            {
+                "payments_cnt": 7,
+                "declined_cnt": 5,
+                "sum_kopecks": 12_300,
+                "approved_kopecks": 2_100,
+                "merchants": 3,
+                "cards": 1,
+                "first_ts": datetime(2026, 11, 7, 2, 54),
+                "last_ts": datetime(2026, 11, 7, 3, 1),
+            }
+        ]
 
 
 def registry(embedder: Embedder, search: Search) -> Registry:
     return Registry(
-        NoRunner(),
+        VelocityRunner(),
         SCOPE,
         extra_tools=[
             SearchPoliciesTool(embedder, search),
@@ -100,6 +111,7 @@ def test_search_policies_returns_passages_with_a_ref() -> None:
     body = json.loads(outcome.text)
     assert body["ref"] == "E1"
     assert body["arguments"] == {"query": "card testing", "top_k": 4}
+    assert body["source"] == "knowledge"
     assert body["columns"] == ["doc", "section", "score", "content"]
     assert body["rows"] == [
         ["typology-card-testing", "Pattern", 0.637, "Small payments with declines."]
@@ -107,13 +119,13 @@ def test_search_policies_returns_passages_with_a_ref() -> None:
     assert embedder.texts == ["card testing"]
 
 
-def test_similar_cases_exclude_the_current_case() -> None:
+def test_similar_cases_exclude_the_current_client() -> None:
     search = Search()
     outcome = registry(Embedder(), search).execute(
         call("search_similar_cases", query="burst", top_k=2)
     )
     assert not outcome.is_error
-    assert search.excluded == [UUID(int=1)]
+    assert search.excluded == [SCOPE.client_id]
     row = json.loads(outcome.text)["rows"][0]
     assert row[:6] == [str(UUID(int=9)), "burst", "likely_fraud", "card_testing", 88, "reject"]
 
@@ -151,16 +163,28 @@ def test_loop_cites_a_policy_passage_in_the_dossier() -> None:
         alert_ts=datetime(2026, 11, 7, 3, 1, tzinfo=UTC),
         rule=AlertRule.BURST,
     )
-    dossier = {
+    policy_evidence = {"ref": "E1", "claim": "Typology: bursts of small declined payments"}
+    dossier: dict[str, Any] = {
         "recommendation": "needs_review",
         "scenario": "card_testing",
         "risk_score": 55,
         "summary": "Pattern matches the card testing typology; data to confirm is missing.",
-        "evidence": [{"ref": "E1", "claim": "Typology: bursts of small declined payments"}],
+        "evidence": [policy_evidence],
+    }
+    with_data = {
+        **dossier,
+        "evidence": [
+            policy_evidence,
+            {"ref": "E2", "claim": "7 payments in 60 minutes, 5 declined"},
+        ],
     }
     turns = [
-        [ToolCall(id="a", name="search_policies", arguments={"query": "card testing burst"})],
+        [
+            ToolCall(id="a", name="search_policies", arguments={"query": "card testing burst"}),
+            ToolCall(id="v", name="velocity", arguments={"minutes": 60}),
+        ],
         [ToolCall(id="b", name=SUBMIT_DOSSIER, arguments=dossier)],
+        [ToolCall(id="c", name=SUBMIT_DOSSIER, arguments=with_data)],
     ]
 
     class Provider:
@@ -175,5 +199,9 @@ def test_loop_cites_a_policy_passage_in_the_dossier() -> None:
 
     result = investigate(case, Provider(), registry(Embedder(), Search()))
     assert result.status == "completed"
-    assert result.results[0].tool == "search_policies"
+    assert [r.tool for r in result.results] == ["search_policies", "velocity"]
+    rejected = next(call for call in result.tool_calls if call.call_id == "b")
+    assert rejected.error is not None
+    assert "must cite a result with this client's data" in rejected.error
     assert result.dossier is not None
+    assert [item.ref for item in result.dossier.evidence] == ["E1", "E2"]

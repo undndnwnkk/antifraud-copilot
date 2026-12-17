@@ -109,6 +109,8 @@ services:
       KNOWLEDGE_DB_PASSWORD: ${KNOWLEDGE_DB_PASSWORD:?set KNOWLEDGE_DB_PASSWORD in .env}
       KNOWLEDGE_RO_USER: ${KNOWLEDGE_RO_USER:-knowledge_ro}
       KNOWLEDGE_RO_PASSWORD: ${KNOWLEDGE_RO_PASSWORD:?set KNOWLEDGE_RO_PASSWORD in .env}
+      KNOWLEDGE_MEMORY_USER: ${KNOWLEDGE_MEMORY_USER:-knowledge_memory}
+      KNOWLEDGE_MEMORY_PASSWORD: ${KNOWLEDGE_MEMORY_PASSWORD:?set KNOWLEDGE_MEMORY_PASSWORD in .env}
     volumes:
       - postgres_data:/var/lib/postgresql
       - ./postgres/init:/docker-entrypoint-initdb.d:ro,Z

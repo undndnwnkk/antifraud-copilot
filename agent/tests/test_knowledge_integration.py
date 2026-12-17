@@ -16,13 +16,15 @@ PgConnection = psycopg.Connection[dict[str, object]]
 
 @pytest.fixture
 def indexed(knowledge_owner: PgConnection, embedder: OllamaEmbedder) -> None:
-    index_knowledge(KNOWLEDGE_DIR, embedder, PgKnowledgeIndex(knowledge_owner))
+    index_knowledge(KNOWLEDGE_DIR, embedder, PgKnowledgeIndex(knowledge_owner), embedder.model)
 
 
 def test_indexing_twice_embeds_nothing_new(
     indexed: None, knowledge_owner: PgConnection, embedder: OllamaEmbedder
 ) -> None:
-    report = index_knowledge(KNOWLEDGE_DIR, embedder, PgKnowledgeIndex(knowledge_owner))
+    report = index_knowledge(
+        KNOWLEDGE_DIR, embedder, PgKnowledgeIndex(knowledge_owner), embedder.model
+    )
     assert report.embedded == 0
     assert report.deleted == 0
     assert report.unchanged == report.chunks > 0
@@ -44,8 +46,18 @@ def test_reader_cannot_write(knowledge_reader: PgConnection) -> None:
         knowledge_reader.execute("CREATE TABLE knowledge_scratch (x int)")
 
 
-def test_case_memory_is_searchable_and_excludes_the_current_case(
-    knowledge_owner: PgConnection, knowledge_reader: PgConnection, embedder: OllamaEmbedder
+def test_memory_role_writes_only_case_memory(knowledge_memory: PgConnection) -> None:
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        knowledge_memory.execute("DELETE FROM policy_chunks")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        knowledge_memory.execute("DELETE FROM case_memory")
+
+
+def test_case_memory_is_searchable_and_excludes_the_current_client(
+    knowledge_owner: PgConnection,
+    knowledge_memory: PgConnection,
+    knowledge_reader: PgConnection,
+    embedder: OllamaEmbedder,
 ) -> None:
     memories = [
         CaseMemory(
@@ -64,18 +76,18 @@ def test_case_memory_is_searchable_and_excludes_the_current_case(
             "Incoming transfer sent out within two hours to an ATM and a crypto exchange abroad.",
         )
     ]
-    index = PgKnowledgeIndex(knowledge_owner)
+    index = PgKnowledgeIndex(knowledge_memory)
     try:
         for memory in memories:
             (vector,) = embedder.embed([memory_text(memory)])
             index.remember_case(memory, vector)
         (query,) = embedder.embed(["burst of declined card payments at games"])
         search = PgKnowledgeSearch(knowledge_reader)
-        hits = search.search_cases(query, 10, None)
+        hits = search.search_cases(query, 10, uuid4())
         ours = [hit.case_id for hit in hits if hit.case_id in {m.case_id for m in memories}]
         assert ours[0] == memories[0].case_id
-        excluded = search.search_cases(query, 10, memories[0].case_id)
-        assert memories[0].case_id not in {hit.case_id for hit in excluded}
+        same_client = search.search_cases(query, 10, memories[0].client_id)
+        assert memories[0].case_id not in {hit.case_id for hit in same_client}
     finally:
         knowledge_owner.execute(
             "DELETE FROM case_memory WHERE case_id = ANY(%s)", ([m.case_id for m in memories],)

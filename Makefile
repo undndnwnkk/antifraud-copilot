@@ -110,6 +110,7 @@ migrate-down: $(ENV_FILE) $(GOOSE) ## Roll back the last applied migration, need
 
 GOOSE_PG = set -a && . "$(abspath $(ENV_FILE))" && \
 	KNOWLEDGE_RO_USER="$${KNOWLEDGE_RO_USER:-knowledge_ro}" && \
+	KNOWLEDGE_MEMORY_USER="$${KNOWLEDGE_MEMORY_USER:-knowledge_memory}" && \
 	GOOSE_DRIVER=postgres && \
 	GOOSE_DBSTRING="postgres://$${KNOWLEDGE_DB_USER:-knowledge}:$${KNOWLEDGE_DB_PASSWORD}@localhost:$${POSTGRES_PORT:-5432}/$${KNOWLEDGE_DB_NAME:-knowledge}?sslmode=disable" && \
 	set +a && \

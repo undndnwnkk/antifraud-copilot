@@ -67,23 +67,25 @@ class SearchPoliciesTool(_KnowledgeTool):
             columns=["doc", "section", "score", "content"],
             rows=rows,
             truncated=False,
+            source="knowledge",
         )
 
 
 class SearchSimilarCasesTool(_KnowledgeTool):
     name = "search_similar_cases"
     description = (
-        "Search past cases that an analyst has already decided, by a description of this case's "
-        "pattern. Returns each case's alert rule, the dossier's recommendation and scenario, the "
-        "analyst's decision (approve = legitimate, reject = fraud) and the summary. Precedent, "
-        "not proof: the decision on this case still rests on this client's data."
+        "Search past cases of other clients that an analyst has already decided, by a "
+        "description of this case's pattern. Returns each case's alert rule, the dossier's "
+        "recommendation and scenario, the analyst's decision (approve = legitimate, "
+        "reject = fraud) and the summary. Precedent, not proof: the decision on this case "
+        "still rests on this client's data."
     )
 
     def run(self, scope: CaseScope, args: BaseModel) -> ToolData:
         search = self._args(args)
         vector = self._vector(self.name, search.query)
         try:
-            hits = self._search.search_cases(vector, search.top_k, scope.case_id)
+            hits = self._search.search_cases(vector, search.top_k, scope.client_id)
         except psycopg.Error as err:
             raise ToolError(f"{self.name} failed: {first_line(str(err))}") from err
         rows: list[list[JsonValue]] = [
@@ -113,4 +115,5 @@ class SearchSimilarCasesTool(_KnowledgeTool):
             ],
             rows=rows,
             truncated=False,
+            source="knowledge",
         )

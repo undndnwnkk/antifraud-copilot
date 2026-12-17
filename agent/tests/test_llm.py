@@ -42,6 +42,7 @@ def settings(provider: Literal["anthropic", "ollama"], api_key: str | None) -> S
         anthropic_api_key=None if api_key is None else SecretStr(api_key),
         knowledge_db_password=SecretStr("knowledge"),
         knowledge_ro_password=SecretStr("knowledge_ro"),
+        knowledge_memory_password=SecretStr("knowledge_memory"),
     )
 
 

@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Callable
 from typing import Any, NotRequired, TypedDict
 from uuid import UUID
@@ -22,6 +23,8 @@ INVESTIGATE = "investigate"
 HUMAN_REVIEW = "human_review"
 RECORD_DECISION = "record_decision"
 REMEMBER_CASE = "remember_case"
+
+log = logging.getLogger(__name__)
 
 
 class ReviewState(TypedDict):
@@ -76,13 +79,17 @@ def build_graph(
         return {}
 
     def remember_case(state: ReviewState) -> dict[str, Any]:
-        if remember is not None:
-            case_id = UUID(state["case_id"])
+        if remember is None:
+            return {}
+        case_id = UUID(state["case_id"])
+        try:
             remember(
                 store.get_case(case_id),
                 store.get_investigation(case_id),
                 Decision.model_validate(state["decision"]),
             )
+        except Exception:
+            log.exception("case %s was decided but not added to case memory", case_id)
         return {}
 
     graph = StateGraph(ReviewState)

@@ -1,7 +1,6 @@
-import logging
 import sqlite3
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from typing import Any
 from uuid import UUID
 
@@ -10,6 +9,7 @@ import psycopg
 from clickhouse_connect.driver.client import Client
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph.state import CompiledStateGraph
+from pydantic import SecretStr
 
 from agent.case import Case, Decision
 from agent.ch import connect
@@ -18,7 +18,7 @@ from agent.graph import Investigator, ReviewState, build_graph, thread_config
 from agent.llm.base import LLMProvider
 from agent.llm.factory import make_provider
 from agent.loop import Budget, EventSink, Investigation, investigate
-from agent.rag.embeddings import EmbeddingError, OllamaEmbedder
+from agent.rag.embeddings import OllamaEmbedder
 from agent.rag.indexer import case_memory, remember_case
 from agent.rag.store import (
     CaseHit,
@@ -34,26 +34,32 @@ from agent.tools.registry import ClickHouseRunner, Registry
 
 CHECKPOINTS_FILE = "checkpoints.sqlite"
 
-log = logging.getLogger(__name__)
-
 type PgConnection = psycopg.Connection[dict[str, object]]
 
 
 class Lazy[T]:
-    def __init__(self, open_: Callable[[], T], close: Callable[[T], None]) -> None:
+    def __init__(
+        self,
+        open_: Callable[[], T],
+        close: Callable[[T], None],
+        alive: Callable[[T], bool] = lambda _: True,
+    ) -> None:
         self._open = open_
         self._close = close
+        self._alive = alive
         self._value: T | None = None
 
     def get(self) -> T:
+        if self._value is not None and not self._alive(self._value):
+            self.close()
         if self._value is None:
             self._value = self._open()
         return self._value
 
     def close(self) -> None:
-        if self._value is not None:
-            self._close(self._value)
-            self._value = None
+        value, self._value = self._value, None
+        if value is not None:
+            self._close(value)
 
 
 def connect_clickhouse(settings: Settings) -> Client:
@@ -82,14 +88,16 @@ class LazyKnowledgeSearch:
         return PgKnowledgeSearch(self._conn.get()).search_policies(vector, limit)
 
     def search_cases(
-        self, vector: Sequence[float], limit: int, exclude_case_id: UUID | None
+        self, vector: Sequence[float], limit: int, exclude_client_id: UUID
     ) -> list[CaseHit]:
-        return PgKnowledgeSearch(self._conn.get()).search_cases(vector, limit, exclude_case_id)
+        return PgKnowledgeSearch(self._conn.get()).search_cases(vector, limit, exclude_client_id)
 
 
-def knowledge_connection(settings: Settings, writer: bool) -> Lazy[PgConnection]:
-    user = settings.knowledge_db_user if writer else settings.knowledge_ro_user
-    password = settings.knowledge_db_password if writer else settings.knowledge_ro_password
+def connection_alive(conn: PgConnection) -> bool:
+    return not conn.closed and not conn.broken
+
+
+def knowledge_connection(settings: Settings, user: str, password: SecretStr) -> Lazy[PgConnection]:
     return Lazy(
         lambda: connect_knowledge(
             settings.knowledge_url,
@@ -99,41 +107,65 @@ def knowledge_connection(settings: Settings, writer: bool) -> Lazy[PgConnection]
             statement_timeout_ms=settings.knowledge_statement_timeout_ms,
         ),
         lambda conn: conn.close(),
+        connection_alive,
     )
 
 
 class Knowledge:
     def __init__(self, settings: Settings) -> None:
-        self._http = httpx.Client(
-            base_url=settings.ollama_url, timeout=settings.embed_timeout_seconds
+        self._settings = settings
+        self._http = httpx.Client(base_url=settings.ollama_url)
+        self.query_embedder = OllamaEmbedder(
+            self._http,
+            settings.embed_model,
+            max_attempts=2,
+            timeout_seconds=settings.embed_query_timeout_seconds,
         )
-        self.embedder = OllamaEmbedder(self._http, settings.embed_model)
-        self._reader = knowledge_connection(settings, writer=False)
-        self._writer = knowledge_connection(settings, writer=True)
+        self.index_embedder = OllamaEmbedder(
+            self._http, settings.embed_model, timeout_seconds=settings.embed_timeout_seconds
+        )
+        self._reader = knowledge_connection(
+            settings, settings.knowledge_ro_user, settings.knowledge_ro_password
+        )
+        self._memory = knowledge_connection(
+            settings, settings.knowledge_memory_user, settings.knowledge_memory_password
+        )
+        self._owner: Lazy[PgConnection] | None = None
 
     def tools(self) -> list[Tool]:
-        search = LazyKnowledgeSearch(self._reader)
+        search = self.search()
         return [
-            SearchPoliciesTool(self.embedder, search),
-            SearchSimilarCasesTool(self.embedder, search),
+            SearchPoliciesTool(self.query_embedder, search),
+            SearchSimilarCasesTool(self.query_embedder, search),
         ]
 
     def search(self) -> LazyKnowledgeSearch:
         return LazyKnowledgeSearch(self._reader)
 
     def index(self) -> PgKnowledgeIndex:
-        return PgKnowledgeIndex(self._writer.get())
+        if self._owner is None:
+            password = self._settings.knowledge_db_password
+            if password is None:
+                raise ValueError("indexing needs KNOWLEDGE_DB_PASSWORD, the knowledge owner")
+            self._owner = knowledge_connection(
+                self._settings, self._settings.knowledge_db_user, password
+            )
+        return PgKnowledgeIndex(self._owner.get())
 
     def remember(self, case: Case, investigation: Investigation | None, decision: Decision) -> None:
-        try:
-            remember_case(case_memory(case, investigation, decision), self.embedder, self.index())
-        except (EmbeddingError, psycopg.Error) as err:
-            log.warning("case %s not added to case memory: %s", case.case_id, err)
+        remember_case(
+            case_memory(case, investigation, decision),
+            self.query_embedder,
+            PgKnowledgeIndex(self._memory.get()),
+        )
 
     def close(self) -> None:
-        self._reader.close()
-        self._writer.close()
-        self._http.close()
+        with ExitStack() as stack:
+            stack.callback(self._http.close)
+            stack.callback(self._memory.close)
+            stack.callback(self._reader.close)
+            if self._owner is not None:
+                stack.callback(self._owner.close)
 
 
 @contextmanager

@@ -1,7 +1,7 @@
 import json
 import time
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from clickhouse_connect.driver.client import Client
@@ -33,6 +33,7 @@ class ToolResult(BaseModel):
     rows: list[list[JsonValue]]
     truncated: bool
     payment_ids: frozenset[UUID] = Field(default=frozenset(), exclude=True)
+    source: Literal["client_data", "knowledge"] = "client_data"
 
     def for_model(self) -> str:
         return json.dumps(
@@ -42,6 +43,7 @@ class ToolResult(BaseModel):
                 "arguments": self.arguments,
                 "row_count": len(self.rows),
                 "truncated": self.truncated,
+                "source": self.source,
                 "columns": self.columns,
                 "rows": self.rows,
             },
@@ -80,7 +82,11 @@ class Registry:
     ) -> None:
         self._scope = scope
         bound: list[Tool] = [BoundSqlTool(tool, runner) for tool in tools]
-        self._tools: dict[str, Tool] = {tool.name: tool for tool in [*bound, *extra_tools]}
+        self._tools: dict[str, Tool] = {}
+        for tool in [*bound, *extra_tools]:
+            if tool.name in self._tools:
+                raise ValueError(f"two tools are named {tool.name!r}")
+            self._tools[tool.name] = tool
         self._max_calls = max_calls
         self._calls = 0
         self.results: dict[str, ToolResult] = {}

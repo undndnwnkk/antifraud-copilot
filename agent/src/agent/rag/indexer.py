@@ -16,7 +16,7 @@ KNOWLEDGE_DIR = Path(__file__).resolve().parents[3] / "knowledge"
 class KnowledgeIndex(Protocol):
     def chunk_hashes(self) -> dict[ChunkKey, str]: ...
 
-    def upsert_chunks(self, chunks: Sequence[tuple[Chunk, Sequence[float]]]) -> None: ...
+    def upsert_chunks(self, chunks: Sequence[tuple[Chunk, str, Sequence[float]]]) -> None: ...
 
     def delete_chunks(self, keys: Sequence[ChunkKey]) -> None: ...
 
@@ -34,21 +34,32 @@ class IndexReport(BaseModel):
 
 
 def load_chunks(directory: Path) -> list[Chunk]:
+    if not directory.is_dir():
+        raise FileNotFoundError(f"knowledge directory {directory} does not exist")
     chunks: list[Chunk] = []
     for path in sorted(directory.glob("*.md")):
         chunks.extend(chunk_markdown(path.stem, path.read_text(encoding="utf-8")))
     return chunks
 
 
-def index_knowledge(directory: Path, embedder: Embedder, index: KnowledgeIndex) -> IndexReport:
+def index_knowledge(
+    directory: Path, embedder: Embedder, index: KnowledgeIndex, model: str
+) -> IndexReport:
     chunks = load_chunks(directory)
+    if not chunks:
+        raise ValueError(f"no Markdown sections in {directory}; refusing to empty the index")
     stored = index.chunk_hashes()
     changed = [
-        chunk for chunk in chunks if stored.get((chunk.doc, chunk.position)) != chunk.sha256()
+        chunk for chunk in chunks if stored.get((chunk.doc, chunk.position)) != chunk.sha256(model)
     ]
     if changed:
         vectors = embedder.embed([chunk.embedding_text() for chunk in changed])
-        index.upsert_chunks(list(zip(changed, vectors, strict=True)))
+        index.upsert_chunks(
+            [
+                (chunk, chunk.sha256(model), vector)
+                for chunk, vector in zip(changed, vectors, strict=True)
+            ]
+        )
     current = {(chunk.doc, chunk.position) for chunk in chunks}
     stale = sorted(key for key in stored if key not in current)
     if stale:

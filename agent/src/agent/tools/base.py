@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
@@ -23,6 +23,7 @@ class ToolData(BaseModel):
     rows: list[list[JsonValue]]
     truncated: bool
     payment_ids: frozenset[UUID] = Field(default=frozenset())
+    source: Literal["client_data", "knowledge"] = "client_data"
 
 
 class Tool(Protocol):

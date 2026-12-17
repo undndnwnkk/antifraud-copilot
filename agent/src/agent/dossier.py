@@ -85,6 +85,14 @@ class Dossier(BaseModel):
         results: Mapping[str, ToolResult] = context["results"]
         known_payments: set[UUID] = set(context.get("known_payment_ids", ()))
         problems = []
+        if not any(
+            item.ref in results and results[item.ref].source == "client_data"
+            for item in self.evidence
+        ):
+            problems.append(
+                "at least one evidence item must cite a result with this client's data; "
+                "policies and similar cases are context, not evidence about the client"
+            )
         for item in self.evidence:
             result = results.get(item.ref)
             if result is None:

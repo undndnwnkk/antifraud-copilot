@@ -217,7 +217,9 @@ def cmd_show(app: App, args: argparse.Namespace, out: TextIO) -> int:
 
 
 def cmd_index(knowledge: Knowledge, out: TextIO) -> int:
-    report = index_knowledge(KNOWLEDGE_DIR, knowledge.embedder, knowledge.index())
+    report = index_knowledge(
+        KNOWLEDGE_DIR, knowledge.index_embedder, knowledge.index(), knowledge.index_embedder.model
+    )
     out.write(
         f"{report.documents} documents, {report.chunks} chunks: {report.embedded} embedded, "
         f"{report.unchanged} unchanged, {report.deleted} deleted\n"
@@ -226,15 +228,15 @@ def cmd_index(knowledge: Knowledge, out: TextIO) -> int:
 
 
 def cmd_search(knowledge: Knowledge, args: argparse.Namespace, out: TextIO) -> int:
-    (vector,) = knowledge.embedder.embed([args.query])
+    (vector,) = knowledge.query_embedder.embed([args.query])
     for hit in knowledge.search().search_policies(vector, args.top_k):
         out.write(f"{hit.score:.3f}  {hit.doc} / {hit.section}\n")
     return EXIT_OK
 
 
 def cmd_eval_retrieval(knowledge: Knowledge, out: TextIO) -> int:
-    knowledge.embedder.embed(["warm up"])
-    report = evaluate_retrieval(load_queries(), knowledge.embedder, knowledge.search())
+    knowledge.query_embedder.embed(["warm up"])
+    report = evaluate_retrieval(load_queries(), knowledge.query_embedder, knowledge.search())
     for result in report.results:
         mark = f"#{result.rank}" if result.rank else "miss"
         out.write(f"{mark:>5}  {result.ms:6.1f} ms  {result.expected:<36} {result.query}\n")
@@ -270,7 +272,7 @@ def main(argv: Sequence[str] | None = None, out: TextIO = sys.stdout) -> int:
                 if args.command == "eval-retrieval":
                     return cmd_eval_retrieval(knowledge, out)
                 return cmd_index(knowledge, out)
-        except (EmbeddingError, psycopg.Error) as err:
+        except (EmbeddingError, psycopg.Error, OSError, ValueError) as err:
             out.write(f"knowledge base unavailable: {first_line(str(err))}\n")
             return EXIT_ERROR
     if args.command == "mcp":

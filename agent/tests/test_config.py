@@ -14,6 +14,7 @@ ENV = {
     "ANTHROPIC_API_KEY": "sk-ant-test-key",
     "KNOWLEDGE_DB_PASSWORD": "knowledge-secret",
     "KNOWLEDGE_RO_PASSWORD": "knowledge-ro-secret",
+    "KNOWLEDGE_MEMORY_PASSWORD": "knowledge-memory-secret",
 }
 TIMEOUTS = (
     "LLM_TIMEOUT_SECONDS",

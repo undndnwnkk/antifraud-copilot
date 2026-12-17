@@ -210,3 +210,8 @@ def test_call_budget_is_enforced() -> None:
     assert [outcome.is_error for outcome in outcomes] == [False, False, True]
     assert "budget of 2 tool calls is used up" in outcomes[2].text
     assert len(runner.calls) == 2
+
+
+def test_tool_names_must_be_unique() -> None:
+    with pytest.raises(ValueError, match="two tools are named 'velocity'"):
+        Registry(FakeRunner([]), SCOPE, tools=[*CATALOG, CATALOG[2]])

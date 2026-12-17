@@ -18,8 +18,8 @@ class Chunk(BaseModel):
     def embedding_text(self) -> str:
         return f"{self.title}\n{self.section}\n{self.content}"
 
-    def sha256(self) -> str:
-        return hashlib.sha256(self.embedding_text().encode("utf-8")).hexdigest()
+    def sha256(self, model: str) -> str:
+        return hashlib.sha256(f"{model}\n{self.embedding_text()}".encode()).hexdigest()
 
 
 def split_long(text: str, max_chars: int) -> list[str]:

@@ -96,6 +96,14 @@ def knowledge_reader() -> Iterator[psycopg.Connection[dict[str, object]]]:
 
 
 @pytest.fixture
+def knowledge_memory() -> Iterator[psycopg.Connection[dict[str, object]]]:
+    (password,) = require_env("KNOWLEDGE_MEMORY_PASSWORD")
+    user = os.environ.get("KNOWLEDGE_MEMORY_USER", "").strip() or "knowledge_memory"
+    with knowledge_connection(user, password) as conn:
+        yield conn
+
+
+@pytest.fixture
 def embedder() -> Iterator[OllamaEmbedder]:
     load_dotenv(REPO_ROOT / ".env")
     url = os.environ.get("OLLAMA_URL", "").strip() or "http://localhost:11434"

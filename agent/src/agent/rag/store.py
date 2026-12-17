@@ -4,12 +4,20 @@ from typing import Protocol
 from uuid import UUID
 
 import psycopg
-from psycopg.rows import dict_row
+from psycopg.rows import class_row, dict_row
 from pydantic import BaseModel, ConfigDict, SecretStr
 
 from agent.rag.chunking import Chunk
 
 type ChunkKey = tuple[str, int]
+
+
+class StoredChunk(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    doc: str
+    position: int
+    content_sha256: str
 
 
 class PolicyHit(BaseModel):
@@ -54,7 +62,7 @@ class KnowledgeSearch(Protocol):
     def search_policies(self, vector: Sequence[float], limit: int) -> list[PolicyHit]: ...
 
     def search_cases(
-        self, vector: Sequence[float], limit: int, exclude_case_id: UUID | None
+        self, vector: Sequence[float], limit: int, exclude_client_id: UUID
     ) -> list[CaseHit]: ...
 
 
@@ -95,14 +103,14 @@ class PgKnowledgeSearch:
         return [PolicyHit.model_validate(row) for row in rows]
 
     def search_cases(
-        self, vector: Sequence[float], limit: int, exclude_case_id: UUID | None
+        self, vector: Sequence[float], limit: int, exclude_client_id: UUID
     ) -> list[CaseHit]:
         rows = self._conn.execute(
             "SELECT case_id, rule, recommendation, scenario, risk_score, action, summary, "
             "decided_at, 1 - (embedding <=> %(v)s::vector) AS score "
-            "FROM case_memory WHERE case_id IS DISTINCT FROM %(exclude)s "
+            "FROM case_memory WHERE client_id <> %(client)s "
             "ORDER BY embedding <=> %(v)s::vector LIMIT %(limit)s",
-            {"v": vector_literal(vector), "limit": limit, "exclude": exclude_case_id},
+            {"v": vector_literal(vector), "limit": limit, "client": exclude_client_id},
         ).fetchall()
         return [CaseHit.model_validate(row) for row in rows]
 
@@ -112,12 +120,11 @@ class PgKnowledgeIndex:
         self._conn = conn
 
     def chunk_hashes(self) -> dict[ChunkKey, str]:
-        rows = self._conn.execute("SELECT doc, position, content_sha256 FROM policy_chunks")
-        return {
-            (str(row["doc"]), int(str(row["position"]))): str(row["content_sha256"]) for row in rows
-        }
+        with self._conn.cursor(row_factory=class_row(StoredChunk)) as cur:
+            cur.execute("SELECT doc, position, content_sha256 FROM policy_chunks")
+            return {(row.doc, row.position): row.content_sha256 for row in cur.fetchall()}
 
-    def upsert_chunks(self, chunks: Sequence[tuple[Chunk, Sequence[float]]]) -> None:
+    def upsert_chunks(self, chunks: Sequence[tuple[Chunk, str, Sequence[float]]]) -> None:
         with self._conn.transaction(), self._conn.cursor() as cur:
             cur.executemany(
                 "INSERT INTO policy_chunks "
@@ -133,10 +140,10 @@ class PgKnowledgeIndex:
                         chunk.title,
                         chunk.section,
                         chunk.content,
-                        chunk.sha256(),
+                        digest,
                         vector_literal(vector),
                     )
-                    for chunk, vector in chunks
+                    for chunk, digest, vector in chunks
                 ],
             )
 
@@ -152,8 +159,10 @@ class PgKnowledgeIndex:
             "risk_score, action, summary, decided_at, embedding) "
             "VALUES (%(case_id)s, %(client_id)s, %(rule)s, %(recommendation)s, %(scenario)s, "
             "%(risk_score)s, %(action)s, %(summary)s, %(decided_at)s, %(embedding)s::vector) "
-            "ON CONFLICT (case_id) DO UPDATE SET action = EXCLUDED.action, "
-            "summary = EXCLUDED.summary, decided_at = EXCLUDED.decided_at, "
-            "embedding = EXCLUDED.embedding",
+            "ON CONFLICT (case_id) DO UPDATE SET client_id = EXCLUDED.client_id, "
+            "rule = EXCLUDED.rule, recommendation = EXCLUDED.recommendation, "
+            "scenario = EXCLUDED.scenario, risk_score = EXCLUDED.risk_score, "
+            "action = EXCLUDED.action, summary = EXCLUDED.summary, "
+            "decided_at = EXCLUDED.decided_at, embedding = EXCLUDED.embedding",
             {**memory.model_dump(), "embedding": vector_literal(vector)},
         )

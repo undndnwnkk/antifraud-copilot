@@ -31,13 +31,19 @@ class OllamaEmbedder:
         max_attempts: int = 3,
         backoff_seconds: float = 0.5,
         sleep: Callable[[float], None] = time.sleep,
+        timeout_seconds: float | None = None,
     ) -> None:
         self._client = client
         self._model = model
+        self._timeout = timeout_seconds
         self._dimensions = dimensions
         self._max_attempts = max_attempts
         self._backoff_seconds = backoff_seconds
         self._sleep = sleep
+
+    @property
+    def model(self) -> str:
+        return self._model
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
         vectors: list[list[float]] = []
@@ -66,7 +72,11 @@ class OllamaEmbedder:
         last: str = ""
         for attempt in range(1, self._max_attempts + 1):
             try:
-                response = self._client.post("/api/embed", json=body)
+                response = (
+                    self._client.post("/api/embed", json=body)
+                    if self._timeout is None
+                    else self._client.post("/api/embed", json=body, timeout=self._timeout)
+                )
             except httpx.TransportError as err:
                 last = f"{type(err).__name__}: {err}"
             else:

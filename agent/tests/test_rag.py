@@ -51,8 +51,9 @@ def test_long_section_is_split_by_paragraphs() -> None:
 
 def test_chunk_hash_changes_with_content() -> None:
     one = Chunk(doc="d", position=0, title="t", section="s", content="x")
-    assert one.sha256() == one.model_copy().sha256()
-    assert one.sha256() != one.model_copy(update={"content": "y"}).sha256()
+    assert one.sha256("bge-m3") == one.model_copy().sha256("bge-m3")
+    assert one.sha256("bge-m3") != one.model_copy(update={"content": "y"}).sha256("bge-m3")
+    assert one.sha256("bge-m3") != one.sha256("other-model")
 
 
 def test_vector_literal() -> None:
@@ -134,18 +135,21 @@ class FakeEmbedder:
 class FakeIndex:
     def __init__(self) -> None:
         self.chunks: dict[ChunkKey, Chunk] = {}
+        self.digests: dict[ChunkKey, str] = {}
         self.memories: list[CaseMemory] = []
 
     def chunk_hashes(self) -> dict[ChunkKey, str]:
-        return {key: chunk.sha256() for key, chunk in self.chunks.items()}
+        return dict(self.digests)
 
-    def upsert_chunks(self, chunks: Sequence[tuple[Chunk, Sequence[float]]]) -> None:
-        for chunk, _ in chunks:
+    def upsert_chunks(self, chunks: Sequence[tuple[Chunk, str, Sequence[float]]]) -> None:
+        for chunk, digest, _ in chunks:
             self.chunks[(chunk.doc, chunk.position)] = chunk
+            self.digests[(chunk.doc, chunk.position)] = digest
 
     def delete_chunks(self, keys: Sequence[ChunkKey]) -> None:
         for key in keys:
             del self.chunks[key]
+            del self.digests[key]
 
     def remember_case(self, memory: CaseMemory, vector: Sequence[float]) -> None:
         self.memories.append(memory)
@@ -156,17 +160,30 @@ def test_indexing_embeds_only_what_changed(tmp_path: Path) -> None:
     (tmp_path / "b.md").write_text("# B\n\n## One\n\ntext")
     embedder, index = FakeEmbedder(), FakeIndex()
 
-    first = index_knowledge(tmp_path, embedder, index)
+    first = index_knowledge(tmp_path, embedder, index, "bge-m3")
     assert (first.documents, first.chunks, first.embedded, first.deleted) == (2, 4, 4, 0)
 
-    second = index_knowledge(tmp_path, embedder, index)
+    second = index_knowledge(tmp_path, embedder, index, "bge-m3")
     assert (second.embedded, second.unchanged) == (0, 4)
 
     (tmp_path / "a.md").write_text(DOC.replace("Small payments.", "Tiny payments."))
     (tmp_path / "b.md").unlink()
-    third = index_knowledge(tmp_path, embedder, index)
+    third = index_knowledge(tmp_path, embedder, index, "bge-m3")
     assert (third.chunks, third.embedded, third.deleted) == (3, 1, 1)
     assert set(index.chunks) == {("a", 0), ("a", 1), ("a", 2)}
+
+    other_model = index_knowledge(tmp_path, embedder, index, "other-model")
+    assert other_model.embedded == 3
+
+
+def test_indexing_refuses_a_missing_or_empty_directory(tmp_path: Path) -> None:
+    index = FakeIndex()
+    index.digests[("a", 0)] = "x"
+    with pytest.raises(FileNotFoundError):
+        index_knowledge(tmp_path / "missing", FakeEmbedder(), index, "bge-m3")
+    with pytest.raises(ValueError, match="refusing to empty the index"):
+        index_knowledge(tmp_path, FakeEmbedder(), index, "bge-m3")
+    assert index.digests == {("a", 0): "x"}
 
 
 def test_knowledge_base_documents_chunk_cleanly() -> None:
@@ -263,7 +280,7 @@ class FakeSearch:
         ]
 
     def search_cases(
-        self, vector: Sequence[float], limit: int, exclude_case_id: UUID | None
+        self, vector: Sequence[float], limit: int, exclude_client_id: UUID
     ) -> list[CaseHit]:
         return []
 
@@ -274,6 +291,8 @@ def test_retrieval_metrics() -> None:
         RetrievalQuery(query="q2", doc="b"),
         RetrievalQuery(query="q3", doc="z"),
     ]
+    with pytest.raises(ValueError, match="empty"):
+        evaluate_retrieval([], FakeEmbedder(), FakeSearch([]))
     ticks = iter([0.0, 0.1, 0.0, 0.2, 0.0, 0.3])
     report = evaluate_retrieval(
         queries, FakeEmbedder(), FakeSearch(["a", "a", "b", "c"]), clock=lambda: next(ticks)
