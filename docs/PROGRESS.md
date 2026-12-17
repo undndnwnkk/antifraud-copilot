@@ -10,7 +10,8 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 | 1 | Python generator of synthetic payments with fraud scenarios (card testing, ATO, money mule), ground truth in `antifraud_truth` | main |
 | 2 | goose migrations, `client_daily` materialized view, read-only `agent_ro`, six agent SQL queries with benchmarks | #1 |
 | 3 | The agent: typed tools, tool loop with streaming, `Dossier`, LangGraph review graph with `interrupt`, case store stub, `agent_ro` quota, MCP server | #2 |
-| 4 | RAG: 14 policy and typology documents, `bge-m3` embeddings via Ollama, pgvector `knowledge` database, `search_policies`, `search_similar_cases`, case memory, retrieval eval | phase 4 PR |
+| 4 | RAG: 14 policy and typology documents, `bge-m3` embeddings via Ollama, pgvector `knowledge` database, `search_policies`, `search_similar_cases`, case memory, retrieval eval | #3 |
+| 5 | Evals from ground truth, recording and replay, CI on a small set, Ollama provider, Prometheus/Grafana and Langfuse | in progress |
 
 ### Phase 3 in detail
 
@@ -32,7 +33,34 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 - [x] Case memory: the graph's `remember_case` node stores the dossier summary and the analyst's decision after each decision; `search_similar_cases` excludes the current client, so sibling alerts of one episode do not leak each other's decisions. A failure there is logged and keeps the decision. Fraud labels never go there.
 - [x] Retrieval eval: 24 labelled queries (16 English, 8 Russian) in `agent/evals/retrieval.jsonl`, `agent eval-retrieval`, and an integration test that requires recall@3 ≥ 0.9 and MRR ≥ 0.8.
 
+### Phase 5 in detail
+
+- [x] Ollama chat provider with streaming and tool calling, hard limits per turn (`num_predict`, total deadline, thinking chunks visible to the loop's time budget).
+- [x] Eval set from ground truth (`agent eval-build`): 12 cases, two episodes per fraud scenario (latest alert of the episode) and six alerts of clients without fraud. Labels are read with the owner credentials, never by the agent.
+- [x] `agent eval-run` records every model response and tool result, saves each case as it finishes (`--resume`); `eval-replay` reruns a recording through the real loop without services and fails on changed tool arguments; `eval-compare` prints a table.
+- [x] CI (`.github/workflows/agent-eval.yml`) replays two fraud and two legit cases of the recorded Claude run; no API key, ClickHouse or Ollama.
+- [x] Prometheus metrics pushed to a Pushgateway and Langfuse traces, both off unless configured; `make obs-up` starts Prometheus, Pushgateway, Grafana with an agent dashboard and a self-hosted Langfuse v4. Checked live on 2026-12-17: a scripted investigation with real ClickHouse tools arrived in Pushgateway, Prometheus, a Grafana query and Langfuse (one agent observation with two generations and two tool observations, cost $0.006 per generation as computed from tokens).
+- [ ] qwen3:8b run on the same 12 cases, comparison table.
+
 ## Measurements
+
+### Eval, claude-opus-5-5 (2026-12-17)
+
+12 cases from `agent/evals/cases.jsonl`, effort `medium`, tools: six SQL tools and `search_policies`; recording in `agent/evals/runs/claude-opus-5-5.json`.
+
+| metric | value |
+|---|---|
+| completed with a dossier | 12 of 12 |
+| strict accuracy | 0.92 (11 of 12) |
+| lenient accuracy | 1.00 |
+| fraud caught (likely_fraud) | 1.00 (6 of 6) |
+| legit cleared (likely_legit) | 0.83 (5 of 6; one false alert came back needs_review, scenario money_mule) |
+| scenario accuracy | 1.00 |
+| evidence recall | 1.00 |
+| median / max time per case | 18.4 s / 31.5 s |
+| cost, whole run | $0.9764 |
+| replay of the recording, no services | 2.5 s, identical dossiers |
+
 
 ### Knowledge search (2026-12-17)
 
@@ -74,11 +102,14 @@ Setup: `claude-opus-5-5`, effort `medium`, automatic prompt caching, default dat
 
 ## Left
 
-- Phase 5: eval set from ground truth, metrics (recommendation accuracy, evidence completeness, latency, cost), Claude vs a local model, CI on a small set; Langfuse, Prometheus, Grafana.
+- Phase 5: finish the qwen3:8b eval run and the comparison, PR.
 - Phase 6: Go services ingest, scoring, case-api, gateway; generator to Kafka; the agent on the real case-api with Client Credentials.
 - Phases 7–9: analyst UI, DevOps (Docker, Helm, kind, Terraform, CI), final README.
 
 ## Simplifications
+
+- Local model on an integrated GPU: `qwen3:8b` with an 8k context takes about 7 GB of shared RAM and writes about 3.5 tokens/s; flash attention is off because it crashes ROCm on gfx1035. A run with a 12k context exhausted the 15 GB machine (kernel OOM) on 2026-12-17, so the eval runs with one model loaded, 4 CPU threads, the infra trimmed to ClickHouse and Postgres, and a watchdog that stops Ollama below 1.2 GB of free memory.
+- The observability stack is a separate compose project and cannot run next to the local chat model on this machine.
 
 - Tool calls of one turn run one after another, not in parallel: `Registry` numbers refs in call order, and each query takes about 10 ms. The ClickHouse client itself runs without sessions and takes concurrent queries (the MCP server relies on it).
 - The case store is JSON files next to a SQLite checkpointer; case-api with Postgres replaces it in phase 6.
