@@ -251,7 +251,8 @@ class Row(BaseModel):
 
 
 def cmd_eval_compare(args: argparse.Namespace, out: TextIO) -> int:
-    reports = [load_run(path).report for path in args.runs]
+    runs = [load_run(path) for path in args.runs]
+    reports = [run.report for run in runs]
 
     rows = [
         Row(label="cases", values=[str(r.cases) for r in reports]),
@@ -275,7 +276,7 @@ def cmd_eval_compare(args: argparse.Namespace, out: TextIO) -> int:
             ],
         ),
     ]
-    out.write("| metric | " + " | ".join(r.model for r in reports) + " |\n")
+    out.write("| metric | " + " | ".join(run.name for run in runs) + " |\n")
     out.write("|---|" + "---|" * len(reports) + "\n")
     for row in rows:
         out.write(f"| {row.label} | " + " | ".join(row.values) + " |\n")
