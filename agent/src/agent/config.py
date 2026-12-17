@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     ch_connect_timeout_seconds: int = Field(default=5, gt=0)
     ch_send_receive_timeout_seconds: int = Field(default=10, gt=0)
+    case_alerts_path: Path = REPO_ROOT / "generator" / "data" / "alerts.jsonl"
+    case_state_dir: Path = REPO_ROOT / "agent" / "data" / "cases"
+    agent_max_steps: int = Field(default=12, ge=1)
+    agent_max_tool_calls: int = Field(default=30, ge=1)
+    agent_max_seconds: float = Field(default=300, gt=0)
 
     @field_validator("ch_url")
     @classmethod

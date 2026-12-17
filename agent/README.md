@@ -36,6 +36,11 @@ token `usage`. A failed tool result goes back with `is_error`.
 | `LLM_EFFORT` | no, `medium` | reasoning effort: `low`, `medium`, `high`, `xhigh`, `max` |
 | `CH_CONNECT_TIMEOUT_SECONDS` | no, 5 | ClickHouse connect timeout |
 | `CH_SEND_RECEIVE_TIMEOUT_SECONDS` | no, 10 | ClickHouse read timeout; the server stops queries at 5 s |
+| `CASE_ALERTS_PATH` | no, `generator/data/alerts.jsonl` | alerts that become cases in the fixture store |
+| `CASE_STATE_DIR` | no, `agent/data/cases` | where investigations and decisions are written |
+| `AGENT_MAX_STEPS` | no, 12 | model turns per investigation |
+| `AGENT_MAX_TOOL_CALLS` | no, 30 | tool calls per investigation |
+| `AGENT_MAX_SECONDS` | no, 300 | wall time per investigation |
 
 Secrets have no defaults, and empty values count as unset. `repr(settings)` masks them.
 
