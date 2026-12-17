@@ -180,7 +180,6 @@ func ParseInvestigation(caseID uuid.UUID, body []byte) (Investigation, error) {
 }
 
 type Event struct {
-	EventID        int64     `json:"event_id"`
 	Type           string    `json:"type"`
 	CaseID         uuid.UUID `json:"case_id"`
 	OccurredAt     time.Time `json:"occurred_at"`
