@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	maxInvestigationBytes = 2 << 20
+	maxInvestigationBytes = 8 << 20
 	maxDecisionBytes      = 16 << 10
 	defaultLimit          = 50
 	maxLimit              = 200
@@ -42,9 +42,9 @@ func NewHandler(svc Service, verifier *auth.Verifier, log *slog.Logger) http.Han
 	readers := []string{auth.RoleAnalyst, auth.RoleAuditor, auth.RoleAgent}
 	api.Handle("GET /cases", auth.Require(http.HandlerFunc(h.list), readers...))
 	api.Handle("GET /cases/{id}", auth.Require(http.HandlerFunc(h.get), readers...))
-	api.Handle("POST /cases/{id}/investigate", auth.Require(http.HandlerFunc(h.investigate), auth.RoleAnalyst))
+	api.Handle("POST /cases/{id}/investigate", auth.Require(auth.Forbid(http.HandlerFunc(h.investigate), auth.RoleAgent), auth.RoleAnalyst))
 	api.Handle("PUT /cases/{id}/investigation", auth.Require(http.HandlerFunc(h.saveInvestigation), auth.RoleAgent))
-	api.Handle("POST /cases/{id}/decision", auth.Require(http.HandlerFunc(h.decide), auth.RoleAnalyst))
+	api.Handle("POST /cases/{id}/decision", auth.Require(auth.Forbid(http.HandlerFunc(h.decide), auth.RoleAgent), auth.RoleAnalyst))
 
 	mux := http.NewServeMux()
 	health.Register(mux)

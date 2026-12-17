@@ -98,6 +98,7 @@ func TestRolesDecideWhoMayDoWhat(t *testing.T) {
 	analyst := issuer.Token("anna", auth.RoleAnalyst)
 	auditor := issuer.Token("olga", auth.RoleAuditor)
 	agent := issuer.Token("service-account-agent", auth.RoleAgent)
+	mixed := issuer.Token("service-account-agent", auth.RoleAgent, auth.RoleAnalyst)
 	base := "/cases/" + known.String()
 	decision := `{"action":"approve","comment":"called the client"}`
 
@@ -116,6 +117,8 @@ func TestRolesDecideWhoMayDoWhat(t *testing.T) {
 		{"agent may not decide", http.MethodPost, base + "/decision", agent, decision, http.StatusForbidden},
 		{"auditor may not decide", http.MethodPost, base + "/decision", auditor, decision, http.StatusForbidden},
 		{"analyst decides", http.MethodPost, base + "/decision", analyst, decision, http.StatusOK},
+		{"an agent that also got analyst may not decide", http.MethodPost, base + "/decision", mixed, decision, http.StatusForbidden},
+		{"an agent that also got analyst may not queue", http.MethodPost, base + "/investigate", mixed, "", http.StatusForbidden},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -154,7 +157,7 @@ func TestErrorsMapToStatusCodes(t *testing.T) {
 		{"unknown action", http.MethodPost, "/cases/" + known.String() + "/decision", analyst, `{"action":"block"}`, http.StatusBadRequest},
 		{"extra field", http.MethodPost, "/cases/" + known.String() + "/decision", analyst, `{"action":"approve","analyst":"mallory"}`, http.StatusBadRequest},
 		{"dossier of another case", http.MethodPut, "/cases/" + known.String() + "/investigation", agent, investigationBody(closed), http.StatusBadRequest},
-		{"huge dossier", http.MethodPut, "/cases/" + known.String() + "/investigation", agent, strings.Repeat("x", 3<<20), http.StatusRequestEntityTooLarge},
+		{"huge dossier", http.MethodPut, "/cases/" + known.String() + "/investigation", agent, strings.Repeat("x", 9<<20), http.StatusRequestEntityTooLarge},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

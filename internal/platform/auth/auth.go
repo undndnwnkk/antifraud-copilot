@@ -170,6 +170,16 @@ func Require(next http.Handler, roles ...string) http.Handler {
 	})
 }
 
+func Forbid(next http.Handler, roles ...string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if p, ok := FromContext(r.Context()); ok && p.Has(roles...) {
+			WriteError(w, http.StatusForbidden, "forbidden", "not allowed for the roles: "+strings.Join(roles, ", "))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 type errorBody struct {
 	Error   string `json:"error"`
 	Message string `json:"message"`

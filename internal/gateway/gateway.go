@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -50,6 +51,8 @@ func NewHandler(cfg Config, verifier *auth.Verifier, log *slog.Logger) http.Hand
 		},
 		Transport: &http.Transport{
 			Proxy:                 nil,
+			DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   5 * time.Second,
 			ResponseHeaderTimeout: cfg.UpstreamWait,
 			IdleConnTimeout:       90 * time.Second,
 			MaxIdleConnsPerHost:   32,
@@ -70,7 +73,7 @@ func NewHandler(cfg Config, verifier *auth.Verifier, log *slog.Logger) http.Hand
 
 	mux := http.NewServeMux()
 	health.Register(mux)
-	mux.Handle(apiPrefix+"/", verifier.Middleware(log, api))
+	mux.Handle(apiPrefix+"/", verifier.Middleware(log, auth.Forbid(api, auth.RoleAgent)))
 	return httpserver.AccessLog(log, securityHeaders(cors(cfg.AllowedOrigins, mux)))
 }
 

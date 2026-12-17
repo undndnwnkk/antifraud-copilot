@@ -73,6 +73,7 @@ func TestRoutesAndRoles(t *testing.T) {
 	analyst := issuer.Token("anna", auth.RoleAnalyst)
 	auditor := issuer.Token("oleg", auth.RoleAuditor)
 	agent := issuer.Token("bot", auth.RoleAgent)
+	mixed := issuer.Token("bot", auth.RoleAgent, auth.RoleAnalyst)
 	id := uuid.NewString()
 
 	tests := []struct {
@@ -88,7 +89,8 @@ func TestRoutesAndRoles(t *testing.T) {
 		{"analyst decides", http.MethodPost, "/api/cases/" + id + "/decision", analyst, http.StatusOK, "/cases/" + id + "/decision"},
 		{"analyst asks for an investigation", http.MethodPost, "/api/cases/" + id + "/investigate", analyst, http.StatusOK, "/cases/" + id + "/investigate"},
 		{"the agent does not come through the gateway", http.MethodGet, "/api/cases", agent, http.StatusForbidden, ""},
-		{"dossiers are not written through the gateway", http.MethodPut, "/api/cases/" + id + "/investigation", agent, http.StatusNotFound, ""},
+		{"not even with an analyst role added", http.MethodPost, "/api/cases/" + id + "/decision", mixed, http.StatusForbidden, ""},
+		{"dossiers are not written through the gateway", http.MethodPut, "/api/cases/" + id + "/investigation", agent, http.StatusForbidden, ""},
 		{"case id must be a UUID", http.MethodGet, "/api/cases/abc%2Finvestigate", analyst, http.StatusBadRequest, ""},
 		{"unknown route", http.MethodGet, "/api/admin", analyst, http.StatusNotFound, ""},
 	}
