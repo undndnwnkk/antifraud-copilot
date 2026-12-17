@@ -11,6 +11,6 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/service /app/service
-USER nonroot:nonroot
+USER 65532:65532
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 CMD ["/app/service", "healthcheck"]
 ENTRYPOINT ["/app/service"]
