@@ -1,0 +1,28 @@
+name: agent-eval
+
+on:
+  pull_request:
+    paths:
+      - "agent/**"
+      - ".github/workflows/agent-eval.yml"
+  push:
+    branches: [main]
+    paths:
+      - "agent/**"
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - name: Replay the recorded eval run on a small set
+        run: uv run --directory agent agent eval-replay evals/runs/claude-opus-5-5.json --limit 4
+      - name: Eval unit tests
+        run: uv run --directory agent pytest tests/test_evals.py tests/test_eval_recordings.py
