@@ -14,6 +14,7 @@ from agent.llm.base import (
     StopReason,
     StreamEvent,
     TextDelta,
+    ThinkingDelta,
     ToolCall,
     ToolCallStarted,
     ToolSpec,
@@ -267,3 +268,31 @@ def test_investigation_round_trips_through_json() -> None:
     restored = type(result).model_validate_json(result.model_dump_json())
     assert restored.dossier == result.dossier
     assert restored.results[0].rows == result.results[0].rows
+
+
+class EndlessThinker:
+    def __init__(self) -> None:
+        self.closed = False
+
+    def complete(self, system: str, messages: list[Message], tools: list[ToolSpec]) -> Response:
+        raise AssertionError
+
+    def stream(
+        self, system: str, messages: list[Message], tools: list[ToolSpec]
+    ) -> Iterator[StreamEvent]:
+        try:
+            while True:
+                yield ThinkingDelta(chars=10)
+        finally:
+            self.closed = True
+
+
+def test_time_budget_stops_a_turn_that_never_ends() -> None:
+    ticks = itertools.count(0.0, 50.0)
+    provider = EndlessThinker()
+    result = investigate(
+        CASE, provider, registry(), Budget(max_seconds=300), clock=lambda: next(ticks)
+    )
+    assert result.status == "failed"
+    assert result.failure == "time budget of 300 s is used up"
+    assert provider.closed

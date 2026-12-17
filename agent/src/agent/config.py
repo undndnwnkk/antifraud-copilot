@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     ollama_num_ctx: int = Field(default=16_384, ge=2048)
     ollama_think: bool = True
     ollama_num_thread: int | None = Field(default=None, ge=1)
+    ollama_num_predict: int = Field(default=4096, ge=256)
+    ollama_request_seconds: float = Field(default=600, gt=0)
     ch_connect_timeout_seconds: int = Field(default=5, gt=0)
     ch_send_receive_timeout_seconds: int = Field(default=10, gt=0)
     case_alerts_path: Path = REPO_ROOT / "generator" / "data" / "alerts.jsonl"

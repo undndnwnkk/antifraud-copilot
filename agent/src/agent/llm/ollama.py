@@ -1,5 +1,6 @@
 import json
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from typing import Any
 from uuid import uuid4
 
@@ -14,6 +15,7 @@ from agent.llm.base import (
     StopReason,
     StreamEvent,
     TextDelta,
+    ThinkingDelta,
     ToolCall,
     ToolCallStarted,
     ToolSpec,
@@ -34,6 +36,7 @@ class OllamaToolCall(BaseModel):
 
 class OllamaMessage(BaseModel):
     content: str = ""
+    thinking: str = ""
     tool_calls: list[OllamaToolCall] = Field(default_factory=list)
 
 
@@ -99,15 +102,25 @@ class OllamaProvider:
         num_ctx: int = 16_384,
         think: bool = True,
         num_thread: int | None = None,
+        num_predict: int = 4096,
+        request_seconds: float = 600,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._client = client
+        self._num_predict = num_predict
+        self._request_seconds = request_seconds
+        self._clock = clock
         self._model = model_name
         self._num_ctx = num_ctx
         self._think = think
         self._num_thread = num_thread
 
     def _options(self) -> dict[str, int]:
-        options = {"num_ctx": self._num_ctx, "temperature": 0}
+        options = {
+            "num_ctx": self._num_ctx,
+            "num_predict": self._num_predict,
+            "temperature": 0,
+        }
         if self._num_thread is not None:
             options["num_thread"] = self._num_thread
         return options
@@ -131,6 +144,7 @@ class OllamaProvider:
         }
         texts: list[str] = []
         calls: list[ToolCall] = []
+        deadline = self._clock() + self._request_seconds
         try:
             with self._client.stream("POST", "/api/chat", json=body) as response:
                 if response.status_code >= 400:
@@ -141,9 +155,15 @@ class OllamaProvider:
                 for line in response.iter_lines():
                     if not line.strip():
                         continue
+                    if self._clock() > deadline:
+                        raise LLMError(
+                            f"Ollama request took longer than {self._request_seconds:g} s"
+                        )
                     chunk = OllamaChunk.model_validate_json(line)
                     if chunk.error:
                         raise LLMError(f"Ollama failed: {chunk.error}")
+                    if chunk.message.thinking:
+                        yield ThinkingDelta(chars=len(chunk.message.thinking))
                     if chunk.message.content:
                         texts.append(chunk.message.content)
                         yield TextDelta(text=chunk.message.content)

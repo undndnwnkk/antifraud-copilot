@@ -28,6 +28,8 @@ def make_provider(settings: Settings) -> LLMProvider:
                 settings.ollama_num_ctx,
                 settings.ollama_think,
                 settings.ollama_num_thread,
+                settings.ollama_num_predict,
+                settings.ollama_request_seconds,
             )
         case _:
             assert_never(settings.llm_provider)

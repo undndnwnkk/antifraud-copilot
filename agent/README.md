@@ -183,6 +183,9 @@ The Ollama provider talks to `/api/chat` with `stream: true`, tools in the funct
 for an investigation). Ollama gives tool calls no ids, so the provider makes them; a failed tool
 result goes back prefixed with `ERROR: `, since Ollama has no `is_error`. Token counts come from
 `prompt_eval_count` and `eval_count`; local runs have no price, so their cost is unknown, not zero.
+A reply is capped by `num_predict` and by a total deadline (`OLLAMA_REQUEST_SECONDS`), and the
+provider reports thinking chunks, so the loop checks its own time budget during a long turn too.
+For Ollama `LLM_TIMEOUT_SECONDS` is the wait for each chunk, and requests are not retried.
 
 The Anthropic provider sends requests with server-side refusal fallbacks
 (`fallbacks="default"`): if the model declines for policy reasons, the API reruns the request on a
@@ -209,6 +212,8 @@ token `usage`. A failed tool result goes back with `is_error`.
 | `OLLAMA_NUM_CTX` | no, 16384 | context window of the Ollama chat model |
 | `OLLAMA_THINK` | no, `true` | let the Ollama model think before answering (qwen3) |
 | `OLLAMA_NUM_THREAD` | no, all cores | CPU threads for the Ollama chat model |
+| `OLLAMA_NUM_PREDICT` | no, 4096 | most tokens one Ollama reply may produce, thinking included |
+| `OLLAMA_REQUEST_SECONDS` | no, 600 | total time one Ollama request may take |
 | `CH_CONNECT_TIMEOUT_SECONDS` | no, 5 | ClickHouse connect timeout |
 | `CH_SEND_RECEIVE_TIMEOUT_SECONDS` | no, 10 | ClickHouse read timeout; the server stops queries at 5 s |
 | `CASE_ALERTS_PATH` | no, `generator/data/alerts.jsonl` | alerts that become cases in the fixture store |

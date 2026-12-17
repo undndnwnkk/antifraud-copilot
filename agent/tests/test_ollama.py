@@ -9,6 +9,7 @@ from agent.llm.base import (
     LLMError,
     Message,
     TextDelta,
+    ThinkingDelta,
     ToolCall,
     ToolCallStarted,
     ToolSpec,
@@ -112,7 +113,12 @@ def test_stream_yields_text_tool_calls_and_usage() -> None:
     (request,) = sent
     assert request["stream"] is True
     assert request["think"] is False
-    assert request["options"] == {"num_ctx": 8192, "temperature": 0, "num_thread": 4}
+    assert request["options"] == {
+        "num_ctx": 8192,
+        "num_predict": 4096,
+        "temperature": 0,
+        "num_thread": 4,
+    }
     assert request["tools"][0]["function"]["name"] == "velocity"
 
 
@@ -145,3 +151,29 @@ def test_stream_without_done_is_llm_error() -> None:
     body = chunks({"message": {"content": "partial"}, "done": False})
     with pytest.raises(LLMError, match="without done"):
         provider(lambda r: httpx.Response(200, content=body)).complete("", [], [])
+
+
+def test_thinking_is_reported_without_its_text() -> None:
+    body = chunks(
+        {"message": {"thinking": "hmm, the device"}, "done": False},
+        {"message": {"content": "ok"}, "done": True, "done_reason": "stop"},
+    )
+    events = list(provider(lambda r: httpx.Response(200, content=body)).stream("", [], []))
+    assert events[0] == ThinkingDelta(chars=15)
+    assert events[1] == TextDelta(text="ok")
+
+
+def test_request_has_a_total_deadline() -> None:
+    ticks = iter([0.0, 1.0, 700.0])
+    body = chunks(
+        {"message": {"thinking": "a"}, "done": False},
+        {"message": {"thinking": "b"}, "done": False},
+        {"message": {"content": "late"}, "done": True},
+    )
+    client = httpx.Client(
+        base_url="http://ollama",
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, content=body)),
+    )
+    slow = OllamaProvider(client, "qwen3:8b", request_seconds=600, clock=lambda: next(ticks))
+    with pytest.raises(LLMError, match="longer than 600 s"):
+        list(slow.stream("", [], []))
