@@ -128,7 +128,7 @@ services:
       LANGFUSE_INIT_USER_NAME: admin
       LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_ADMIN_PASSWORD:?set LANGFUSE_ADMIN_PASSWORD in .env}
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO /dev/null http://$$(hostname):3000/api/public/health || exit 1"]
+      test: ["CMD-SHELL", "wget -qO /dev/null http://$$HOSTNAME:3000/api/public/health || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 30
@@ -145,7 +145,7 @@ services:
     environment:
       <<: *langfuse-env
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO /dev/null http://$$(hostname):3030/api/health || exit 1"]
+      test: ["CMD-SHELL", "wget -qO /dev/null http://$$HOSTNAME:3030/api/health || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 30
