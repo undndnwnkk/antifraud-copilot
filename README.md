@@ -63,3 +63,8 @@ All infra ports are bound to `127.0.0.1` and configurable in `.env`.
 - ✅ 0.2 Local infra: Kafka, ClickHouse, Redis, Postgres, Keycloak in Docker Compose
 - ✅ 0.3 Smoke test: `make smoke`
 - ✅ 0.4 README and [CLAUDE.md](CLAUDE.md)
+- ✅ 1 Synthetic payments generator with fraud scenarios and ground truth ([generator/](generator/README.md))
+- ✅ 2 ClickHouse schema, `client_daily`, read-only `agent_ro`, agent query catalog ([benchmarks](docs/benchmarks.md))
+- ✅ 3 AI agent: typed tools, tool loop with streaming, dossier with checked evidence, LangGraph review that waits for the analyst, MCP server ([agent/](agent/README.md))
+
+Progress, measurements and what is left: [docs/PROGRESS.md](docs/PROGRESS.md).
