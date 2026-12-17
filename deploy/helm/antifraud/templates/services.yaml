@@ -1,0 +1,23 @@
+{{- range $name, $svc := .Values.services }}
+{{- if $svc.port }}
+{{- $ctx := dict "root" $ "name" $name }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "antifraud.fullname" $ctx }}
+  labels:
+    {{- include "antifraud.labels" $ctx | nindent 4 }}
+spec:
+  type: {{ if $svc.nodePort }}NodePort{{ else }}ClusterIP{{ end }}
+  selector:
+    {{- include "antifraud.selector" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $svc.port }}
+      targetPort: http
+      {{- if $svc.nodePort }}
+      nodePort: {{ $svc.nodePort }}
+      {{- end }}
+{{- end }}
+{{- end }}

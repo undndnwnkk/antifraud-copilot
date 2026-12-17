@@ -1,0 +1,3 @@
+Gateway: http://localhost:8080 (NodePort {{ .Values.services.gateway.nodePort }} mapped by kind)
+Analyst UI: http://localhost:5173 (NodePort {{ .Values.services.ui.nodePort }} mapped by kind)
+Agent worker replicas: {{ .Values.services.agent.replicas }} (each investigation costs LLM tokens)

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: antifraud
+description: Antifraud copilot services (ingest, scoring, case-api, gateway, analyst UI, agent worker)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
