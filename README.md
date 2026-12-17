@@ -19,9 +19,10 @@ flowchart LR
     agent -->|read-only SQL as agent_ro| ch
     agent -->|RAG| kb[("pgvector<br/>policies, case memory")]
     agent -->|dossier, client credentials| caseapi
-    analyst(["Analyst"]) -->|investigate, approve / reject| gateway["gateway<br/>JWT, roles"]
+    analyst(["Analyst<br/>React UI"]) -->|investigate, approve / reject| gateway["gateway<br/>JWT, roles"]
     gateway --> caseapi
-    keycloak["Keycloak<br/>realm antifraud"] -.->|JWKS| gateway
+    keycloak["Keycloak<br/>realm antifraud"] -.->|PKCE sign-in| analyst
+    keycloak -.->|JWKS| gateway
     keycloak -.->|JWKS| caseapi
 ```
 
@@ -62,6 +63,7 @@ The agent's knowledge base needs a local [Ollama](https://ollama.com) with the e
 | ingest            | 8081            |                                               |
 | scoring           | 8082            |                                               |
 | case-api          | 8083            |                                               |
+| analyst UI        | 5173            | `make ui-dev` (Vite)                          |
 
 All infra ports are bound to `127.0.0.1` and configurable in `.env`.
 
@@ -76,6 +78,7 @@ make run-case-api
 make run-gateway
 make gen GEN_ARGS="--sink kafka"   # 63,793 payments of seed 42 -> Kafka -> ClickHouse, 1,229 alerts -> cases
 make worker            # agent worker: investigates cases an analyst queued, costs LLM tokens
+make ui-install ui-dev # analyst UI on http://localhost:5173, sign in as analyst (password in .env)
 ```
 
 Users of realm `antifraud` (passwords in `.env`): `analyst` decides, `auditor` reads. Tokens for scripts come
@@ -102,5 +105,6 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/
 - ✅ 4 RAG: fraud policies and typologies in pgvector, `bge-m3` embeddings via Ollama, `search_policies`, `search_similar_cases` ([agent/](agent/README.md#knowledge-base-rag))
 - ✅ 5 Evals from ground truth with recording and replay in CI, Claude vs a local model, Prometheus, Grafana and Langfuse
 - ✅ 6 Go services: ingest (idempotent, DLQ), scoring (Redis), case-api (Postgres, outbox), gateway (Keycloak JWT); generator to Kafka, agent worker on case-api
+- ✅ 7 Analyst UI ([ui/](ui/)): React + Vite, Keycloak sign-in with Auth Code + PKCE, case queue, the agent's dossier with the data behind each claim, approve / reject for analysts, read-only for auditors
 
 Progress, measurements and what is left: [docs/PROGRESS.md](docs/PROGRESS.md).

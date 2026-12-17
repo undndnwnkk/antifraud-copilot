@@ -1,0 +1,297 @@
+:root {
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --text: #1d2330;
+  --muted: #6b7280;
+  --line: #e3e6eb;
+  --accent: #2f5bea;
+  --fraud: #c62828;
+  --review: #b26a00;
+  --legit: #2e7d32;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+
+body {
+  margin: 0;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+button {
+  font: inherit;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: white;
+  border-radius: 6px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button.secondary {
+  background: white;
+  color: var(--accent);
+}
+
+button.approve {
+  background: var(--legit);
+  border-color: var(--legit);
+}
+
+button.reject {
+  background: var(--fraud);
+  border-color: var(--fraud);
+}
+
+.center {
+  max-width: 520px;
+  margin: 15vh auto;
+  text-align: center;
+}
+
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 24px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.brand {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.who {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  color: var(--muted);
+}
+
+main {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+.toolbar {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.tab {
+  background: transparent;
+  color: var(--text);
+  border-color: transparent;
+}
+
+.tab.active {
+  background: var(--panel);
+  border-color: var(--line);
+  font-weight: 600;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--panel);
+}
+
+th,
+td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+
+table.cases tbody tr {
+  cursor: pointer;
+}
+
+table.cases tbody tr:hover {
+  background: #f0f3ff;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.error {
+  color: var(--fraud);
+}
+
+.pager {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 12px;
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--line);
+}
+
+.rec-likely_fraud,
+.status-rejected {
+  background: #fde7e7;
+  color: var(--fraud);
+}
+
+.rec-needs_review,
+.status-queued {
+  background: #fff3dc;
+  color: var(--review);
+}
+
+.rec-likely_legit,
+.status-approved {
+  background: #e5f4e6;
+  color: var(--legit);
+}
+
+.status-in_review {
+  background: #e6ecff;
+  color: var(--accent);
+}
+
+.risk {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 110px;
+}
+
+.risk-bar {
+  height: 6px;
+  border-radius: 3px;
+}
+
+.risk-high {
+  background: var(--fraud);
+}
+
+.risk-medium {
+  background: var(--review);
+}
+
+.risk-low {
+  background: var(--legit);
+}
+
+.case-header dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+}
+
+.case-header dt {
+  color: var(--muted);
+}
+
+.case-header dd {
+  margin: 0;
+}
+
+.case-body {
+  display: grid;
+  grid-template-columns: 1fr 320px;
+  gap: 24px;
+  align-items: start;
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 16px;
+  position: sticky;
+  top: 16px;
+}
+
+.panel textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 80px;
+  margin: 4px 0 12px;
+  font: inherit;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+}
+
+.dossier {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 16px 20px;
+}
+
+.verdict {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+
+.summary {
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.evidence li {
+  margin-bottom: 10px;
+  line-height: 1.45;
+}
+
+button.ref {
+  padding: 1px 8px;
+  font-size: 12px;
+  background: #eef1f6;
+  color: var(--text);
+  border-color: var(--line);
+}
+
+.result-table {
+  overflow-x: auto;
+  margin: 8px 0;
+}
+
+.result-table tr.marked {
+  background: #fff6d6;
+}
+
+blockquote {
+  margin: 8px 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+}
