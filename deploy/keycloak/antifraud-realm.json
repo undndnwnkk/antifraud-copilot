@@ -87,7 +87,7 @@
     },
     {
       "clientId": "antifraud-dev",
-      "name": "Local development and tests only: password grant for the demo users",
+      "name": "DEV ONLY: password grant for local scripts and tests",
       "enabled": true,
       "publicClient": true,
       "standardFlowEnabled": false,
@@ -107,7 +107,8 @@
             "introspection.token.claim": "true"
           }
         }
-      ]
+      ],
+      "description": "Direct access grants for every user of this realm. Delete this client from any realm that is not a local development one."
     }
   ],
   "users": [

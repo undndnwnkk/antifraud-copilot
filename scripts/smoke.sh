@@ -160,8 +160,8 @@ check_keycloak() {
   code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time "$TIMEOUT" \
     "$REALM_URL/.well-known/openid-configuration")" || return 1
   [[ "$code" == "200" ]] || { echo "realm antifraud: HTTP $code, expected 200"; return 1; }
-  body="$(curl -sS --max-time "$TIMEOUT" -d grant_type=client_credentials -d client_id=antifraud-agent \
-    --data-urlencode "client_secret=$AGENT_CLIENT_SECRET" "$REALM_URL/protocol/openid-connect/token")" || return 1
+  body="$(printf '%s' "$AGENT_CLIENT_SECRET" | curl -sS --max-time "$TIMEOUT" -d grant_type=client_credentials \
+    -d client_id=antifraud-agent --data-urlencode "client_secret@-" "$REALM_URL/protocol/openid-connect/token")" || return 1
   AGENT_TOKEN="$(sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p' <<<"$body")"
   [[ -n "$AGENT_TOKEN" ]] || { echo "no token for antifraud-agent: ${body:0:200}"; return 1; }
 }
