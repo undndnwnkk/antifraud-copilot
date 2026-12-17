@@ -8,7 +8,9 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -62,21 +64,29 @@ func scratchStore(t *testing.T) *caseapi.Store {
 		}
 	})
 
-	raw, err := os.ReadFile("../../migrations/cases/00001_cases.sql")
-	if err != nil {
-		t.Fatal(err)
+	files, err := filepath.Glob("../../migrations/cases/*.sql")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("migrations: %v", err)
 	}
-	up := string(raw)
-	up = up[strings.Index(up, "-- +goose Up"):strings.Index(up, "-- +goose Down")]
+	sort.Strings(files)
 	role := testenv.Get(t, "CASE_API_DB_USER", "case_api")
-	up = regexp.MustCompile(`\$\{CASE_API_DB_USER\?[^}]*\}`).ReplaceAllString(up, role)
+	var up strings.Builder
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		section := string(raw)
+		section = section[strings.Index(section, "-- +goose Up"):strings.Index(section, "-- +goose Down")]
+		up.WriteString(regexp.MustCompile(`\$\{CASE_API_DB_USER\?[^}]*\}`).ReplaceAllString(section, role) + "\n")
+	}
 
 	owner, err := pgx.Connect(ctx, pgURL(t, db))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer owner.Close(ctx)
-	if _, err := owner.Exec(ctx, up); err != nil {
+	if _, err := owner.Exec(ctx, up.String()); err != nil {
 		t.Fatalf("apply migration: %v", err)
 	}
 	pool, err := pgxpool.New(ctx, pgURLAs(t, db, role, testenv.Get(t, "CASE_API_DB_PASSWORD", "")))
