@@ -54,6 +54,7 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 - [x] Keycloak realm `antifraud` imported from `deploy/keycloak/antifraud-realm.json` with secrets from env: roles, PKCE client for the UI, confidential agent client with a service account, dev-only password-grant client; tokens carry `aud: antifraud-api`.
 - [x] Generator `--sink kafka`: payments in time order, key `client_id`, labels still to ClickHouse.
 - [x] Agent: case-api store with client credentials (token cached, refreshed on 401, retries on 502–504), `agent worker` on `case-events` with a per-run investigation budget.
+- [x] Review fixes: amounts capped at 10^13 kopecks, the spend check in exact 128-bit integer math in Go (the Lua script no longer turns amounts into doubles), a Redis error on one payment skips only that payment; tokens with the `agent` role never decide even if `analyst` is added; Kafka delivery timeout; the worker never reruns a paid investigation when storing it fails, investigates only `queued` cases and takes decisions from case-api.
 - [x] Tests: Go unit tests (rules on miniredis, auth with a test JWKS, HTTP roles and errors, gateway routing); Go integration tests (`make test-integration`) on real ClickHouse, Redis, Postgres, Kafka and Keycloak tokens; agent unit tests for the case-api client and the worker; `make smoke` checks the realm and the gateway's JWT handling.
 
 ## Measurements
@@ -109,8 +110,10 @@ from the first batch to the last.
 | ingest | 63,793 rows in ClickHouse, `uniqExact(id)` = 63,793; 65 batches in 5.5 s, about 11,400 payments/s after the first batch |
 | `client_daily` | `sum(total_cnt)` = 57,138 = outgoing payments in `payments` |
 | ingest, whole topic replayed from offset 0 | 0 inserted, 63,793 recognised as duplicates |
-| scoring | 65 batches in 2.3 s, about 27,800 payments/s |
+| scoring | 65 batches in 2.3 s, about 27,800 payments/s; after the review fixes (spend check in Go, 2026-12-18) a fresh replay of the topic: 64 batches in 2.0 s, about 31,400 payments/s, 1 record skipped (the malformed test payment below) |
 | scoring vs the generator's offline detector | 1,229 alerts each; 0 missing, 0 extra, 0 differing in payment, client, rule or time (1,207 amount_spike, 15 burst, 7 new_device_at_night) |
+| the same after the review fixes | 1,229 alerts again, 0 missing, 0 extra |
+| unit test on a seeded set (seed 7, 100 clients, victim rate 0.2, 6,365 payments) | 248 of 248 offline alerts reproduced: 164 amount_spike, 67 burst, 17 new_device_at_night |
 | case-api | 1,229 alerts → 1,229 cases, all `case.created` events relayed |
 | bad payment | went to `payments.dlq` with `dlq-error: invalid payment: invalid UUID length: 1` and its origin offset |
 
