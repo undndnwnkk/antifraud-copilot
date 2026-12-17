@@ -39,7 +39,7 @@ endef
 	py-lint py-test py-test-integration py-test-llm py-fmt gen migrate migrate-clickhouse migrate-status \
 	migrate-create migrate-down migrate-knowledge migrate-knowledge-status migrate-knowledge-down \
 	knowledge-db index-knowledge obs-up obs-down obs-ps eval-replay topics \
-	cases-db migrate-cases migrate-cases-status migrate-cases-down test-integration
+	cases-db migrate-cases migrate-cases-status migrate-cases-down test-integration worker
 
 help: ## Show this help
 	@echo "Usage: make <target>"
@@ -180,7 +180,7 @@ py-test-integration: $(GOOSE) ## Run Python integration tests, needs make up, ma
 py-test-llm: $(ENV_FILE) ## Run the agent end to end against the real LLM (costs money), needs make up migrate gen
 	uv run --directory agent pytest -m llm
 
-gen: $(ENV_FILE) ## Generate payments into ClickHouse, needs make up; flags: GEN_ARGS="--seed 7"
+gen: $(ENV_FILE) ## Generate payments into ClickHouse, needs make up; through Kafka: GEN_ARGS="--sink kafka"
 	uv run --directory generator generator $(GEN_ARGS)
 
 py-fmt: ## Format Python and apply ruff auto-fixes in every project
@@ -216,6 +216,9 @@ obs-down: $(ENV_FILE) ## Stop the observability stack, keep its volumes
 
 obs-ps: $(ENV_FILE) ## Show observability containers
 	$(OBS_COMPOSE) ps
+
+worker: $(ENV_FILE) ## Run the agent worker: investigations requested in case-api (costs LLM tokens), needs case-api
+	uv run --directory agent agent worker
 
 eval-replay: ## Replay the recorded agent eval run without any service or API key
 	uv run --directory agent agent eval-replay evals/runs/claude-opus-5-5.json
