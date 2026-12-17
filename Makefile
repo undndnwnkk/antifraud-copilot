@@ -15,6 +15,17 @@ GOLANGCI_LINT         := $(TOOLS_DIR)/golangci-lint-$(GOLANGCI_LINT_VERSION)
 GOOSE_VERSION         ?= v3.30.2
 GOOSE                 := $(TOOLS_DIR)/goose-$(GOOSE_VERSION)
 
+KIND_VERSION          ?= v0.33.0
+KIND                  := $(TOOLS_DIR)/kind-$(KIND_VERSION)
+KUBECTL_VERSION       ?= v1.37.4
+KUBECTL               := $(TOOLS_DIR)/kubectl-$(KUBECTL_VERSION)
+HELM_VERSION          ?= v4.3.3
+HELM                  := $(TOOLS_DIR)/helm-$(HELM_VERSION)
+TERRAFORM_VERSION     ?= 1.17.3
+TERRAFORM             := $(TOOLS_DIR)/terraform-$(TERRAFORM_VERSION)
+TOOLS_OS              := linux
+TOOLS_ARCH            := amd64
+
 MIGRATIONS_DIR ?= migrations/clickhouse
 GOOSE_TABLE    ?= default.goose_db_version
 KNOWLEDGE_MIGRATIONS_DIR ?= migrations/knowledge
@@ -40,7 +51,7 @@ endef
 	migrate-create migrate-down migrate-knowledge migrate-knowledge-status migrate-knowledge-down \
 	knowledge-db index-knowledge obs-up obs-down obs-ps eval-replay topics \
 	cases-db migrate-cases migrate-cases-status migrate-cases-down test-integration worker \
-	ui-install ui-dev ui-lint ui-test ui-build
+	ui-install ui-dev ui-lint ui-test ui-build k8s-tools
 
 help: ## Show this help
 	@echo "Usage: make <target>"
@@ -85,6 +96,37 @@ $(GOLANGCI_LINT):
 	@mkdir -p $(TOOLS_DIR)
 	GOBIN=$(TOOLS_DIR) $(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 	@mv $(TOOLS_DIR)/golangci-lint $@
+
+$(KIND):
+	@echo "==> installing kind $(KIND_VERSION)"
+	@mkdir -p $(TOOLS_DIR)
+	GOBIN=$(TOOLS_DIR) $(GO) install sigs.k8s.io/kind@$(KIND_VERSION)
+	@mv $(TOOLS_DIR)/kind $@
+
+$(KUBECTL):
+	@echo "==> installing kubectl $(KUBECTL_VERSION)"
+	@mkdir -p $(TOOLS_DIR)
+	curl -fsSLo $@.tmp https://dl.k8s.io/release/$(KUBECTL_VERSION)/bin/$(TOOLS_OS)/$(TOOLS_ARCH)/kubectl
+	echo "$$(curl -fsSL https://dl.k8s.io/release/$(KUBECTL_VERSION)/bin/$(TOOLS_OS)/$(TOOLS_ARCH)/kubectl.sha256)  $@.tmp" | sha256sum -c -
+	chmod +x $@.tmp && mv $@.tmp $@
+
+$(HELM):
+	@echo "==> installing helm $(HELM_VERSION)"
+	@mkdir -p $(TOOLS_DIR)
+	curl -fsSLo $@.tgz https://get.helm.sh/helm-$(HELM_VERSION)-$(TOOLS_OS)-$(TOOLS_ARCH).tar.gz
+	echo "$$(curl -fsSL https://get.helm.sh/helm-$(HELM_VERSION)-$(TOOLS_OS)-$(TOOLS_ARCH).tar.gz.sha256sum | cut -d' ' -f1)  $@.tgz" | sha256sum -c -
+	tar -xzf $@.tgz -O $(TOOLS_OS)-$(TOOLS_ARCH)/helm > $@.tmp && rm $@.tgz
+	chmod +x $@.tmp && mv $@.tmp $@
+
+$(TERRAFORM):
+	@echo "==> installing terraform $(TERRAFORM_VERSION)"
+	@mkdir -p $(TOOLS_DIR)
+	curl -fsSLo $@.zip https://releases.hashicorp.com/terraform/$(TERRAFORM_VERSION)/terraform_$(TERRAFORM_VERSION)_$(TOOLS_OS)_$(TOOLS_ARCH).zip
+	echo "$$(curl -fsSL https://releases.hashicorp.com/terraform/$(TERRAFORM_VERSION)/terraform_$(TERRAFORM_VERSION)_SHA256SUMS | grep '_$(TOOLS_OS)_$(TOOLS_ARCH).zip' | cut -d' ' -f1)  $@.zip" | sha256sum -c -
+	unzip -p $@.zip terraform > $@.tmp && rm $@.zip
+	chmod +x $@.tmp && mv $@.tmp $@
+
+k8s-tools: $(KIND) $(KUBECTL) $(HELM) $(TERRAFORM) ## Install pinned kind, kubectl, helm and terraform into .tools/
 
 $(GOOSE):
 	@echo "==> installing goose $(GOOSE_VERSION)"
