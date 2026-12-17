@@ -10,11 +10,13 @@ requires-python = ">=3.12"
 dependencies = [
     "anthropic>=2.20.0",
     "clickhouse-connect>=1.14.0",
+    "httpx>=0.29.0",
     "langchain-core>=1.9.5",
     "langgraph>=1.3.4",
     "langgraph-checkpoint-sqlite>=3.2.0",
     "mcp>=2.3.0",
     "mcp-types>=2.3.0",
+    "psycopg[binary]>=3.3.10",
     "pydantic-settings>=2.16.4",
 ]
 
@@ -50,7 +52,7 @@ addopts = [
     "not integration and not llm",
 ]
 markers = [
-    "integration: needs a running ClickHouse (make up); run with make py-test-integration",
+    "integration: needs make up migrate gen index-knowledge and ollama with bge-m3; make py-test-integration",
     "llm: calls the real LLM and costs money; needs make up migrate gen; make py-test-llm",
 ]
 

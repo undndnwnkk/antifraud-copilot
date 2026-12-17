@@ -1,0 +1,24 @@
+{"query": "many small declined payments within minutes at game and digital merchants", "doc": "typology-card-testing"}
+{"query": "серия мелких платежей с отказами за несколько минут", "doc": "typology-card-testing"}
+{"query": "what to do with the card after confirmed card testing", "doc": "policy-card-testing-response"}
+{"query": "should we block other cards of the client after card testing", "doc": "policy-card-testing-response"}
+{"query": "new device at night, amounts close to the card limit, transfers to crypto", "doc": "typology-account-takeover"}
+{"query": "мошенник получил доступ к онлайн-банку клиента", "doc": "typology-account-takeover"}
+{"query": "revoke sessions and restrict outgoing payments after account takeover", "doc": "policy-account-takeover-response"}
+{"query": "incoming transfer sent out within hours through ATM and crypto abroad", "doc": "typology-money-mule"}
+{"query": "дропы: входящий перевод и быстрый вывод наличными", "doc": "typology-money-mule"}
+{"query": "report to compliance and do not warn the client about laundering", "doc": "policy-money-mule-response"}
+{"query": "client was called by a fake bank security officer and moved money to a safe account", "doc": "typology-social-engineering"}
+{"query": "клиент сам перевёл деньги по просьбе лже-сотрудника банка", "doc": "typology-social-engineering"}
+{"query": "which questions may an analyst never ask the client on the phone", "doc": "policy-customer-contact"}
+{"query": "which phone number to call to verify a suspicious payment", "doc": "policy-customer-contact"}
+{"query": "what risk score is needed to recommend likely fraud", "doc": "policy-risk-scoring"}
+{"query": "count independent signals, not the same event three times", "doc": "policy-risk-scoring"}
+{"query": "large planned purchase at a familiar merchant above the usual check", "doc": "policy-false-positives"}
+{"query": "most amount spike alerts are honest clients", "doc": "policy-false-positives"}
+{"query": "how to quote amounts and time windows in a dossier", "doc": "policy-evidence-standards"}
+{"query": "the query result was truncated, can I rely on absence of rows", "doc": "policy-evidence-standards"}
+{"query": "who makes the final approve or reject decision and the review deadlines", "doc": "policy-alert-review"}
+{"query": "when to escalate a case to the senior analyst", "doc": "policy-alert-review"}
+{"query": "which merchant category codes are high risk, MCC 6051 and 4829", "doc": "reference-merchant-categories"}
+{"query": "impossible travel between countries and night time in the client's timezone", "doc": "reference-device-geo-time-signals"}
