@@ -113,6 +113,8 @@ services:
       KNOWLEDGE_RO_PASSWORD: ${KNOWLEDGE_RO_PASSWORD:?set KNOWLEDGE_RO_PASSWORD in .env}
       KNOWLEDGE_MEMORY_USER: ${KNOWLEDGE_MEMORY_USER:-knowledge_memory}
       KNOWLEDGE_MEMORY_PASSWORD: ${KNOWLEDGE_MEMORY_PASSWORD:?set KNOWLEDGE_MEMORY_PASSWORD in .env}
+      CASE_API_DB_USER: ${CASE_API_DB_USER:-case_api}
+      CASE_API_DB_PASSWORD: ${CASE_API_DB_PASSWORD:?set CASE_API_DB_PASSWORD in .env}
     volumes:
       - postgres_data:/var/lib/postgresql
       - ./postgres/init:/docker-entrypoint-initdb.d:ro,Z

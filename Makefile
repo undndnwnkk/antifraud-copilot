@@ -18,6 +18,7 @@ GOOSE                 := $(TOOLS_DIR)/goose-$(GOOSE_VERSION)
 MIGRATIONS_DIR ?= migrations/clickhouse
 GOOSE_TABLE    ?= default.goose_db_version
 KNOWLEDGE_MIGRATIONS_DIR ?= migrations/knowledge
+CASES_MIGRATIONS_DIR ?= migrations/cases
 
 PY_DIRS  ?= generator agent
 GEN_ARGS ?=
@@ -37,7 +38,8 @@ endef
 .PHONY: help build test lint lint-fix fmt tidy up down ps logs smoke clean clean-bin \
 	py-lint py-test py-test-integration py-test-llm py-fmt gen migrate migrate-clickhouse migrate-status \
 	migrate-create migrate-down migrate-knowledge migrate-knowledge-status migrate-knowledge-down \
-	knowledge-db index-knowledge obs-up obs-down obs-ps eval-replay topics
+	knowledge-db index-knowledge obs-up obs-down obs-ps eval-replay topics \
+	cases-db migrate-cases migrate-cases-status migrate-cases-down test-integration
 
 help: ## Show this help
 	@echo "Usage: make <target>"
@@ -61,6 +63,9 @@ run-%: ## Run a service locally, e.g. make run-scoring
 
 test: ## Run unit tests (extra flags via GOTESTARGS="-race -v")
 	$(GO) test $(GOTESTARGS) ./...
+
+test-integration: ## Run Go integration tests against running infra, needs make up and make migrate
+	$(GO) test -tags integration $(GOTESTARGS) ./...
 
 lint: $(GOLANGCI_LINT) ## Run golangci-lint
 	$(GOLANGCI_LINT) run ./...
@@ -94,7 +99,7 @@ GOOSE_CH = set -a && . "$(abspath $(ENV_FILE))" && \
 	GOOSE_TABLE="$(GOOSE_TABLE)" && set +a && \
 	$(GOOSE) -env=none -dir $(MIGRATIONS_DIR)
 
-migrate: migrate-clickhouse migrate-knowledge ## Apply all pending migrations (ClickHouse and knowledge), needs make up
+migrate: migrate-clickhouse migrate-knowledge migrate-cases ## Apply all pending migrations (ClickHouse, knowledge, cases), needs make up
 
 migrate-clickhouse: $(ENV_FILE) $(GOOSE) ## Apply pending ClickHouse migrations, needs make up
 	$(GOOSE_CH) up
@@ -128,6 +133,25 @@ migrate-knowledge-status: $(ENV_FILE) $(GOOSE) ## Show applied knowledge migrati
 
 migrate-knowledge-down: $(ENV_FILE) $(GOOSE) ## Roll back the last knowledge migration
 	$(GOOSE_PG) down
+
+GOOSE_CASES = set -a && . "$(abspath $(ENV_FILE))" && \
+	CASE_API_DB_USER="$${CASE_API_DB_USER:-case_api}" && \
+	GOOSE_DRIVER=postgres && \
+	GOOSE_DBSTRING="postgres://$${POSTGRES_USER:-antifraud}:$${POSTGRES_PASSWORD}@localhost:$${POSTGRES_PORT:-5432}/$${POSTGRES_DB:-cases}?sslmode=disable" && \
+	set +a && \
+	$(GOOSE) -env=none -dir $(CASES_MIGRATIONS_DIR)
+
+cases-db: $(ENV_FILE) ## Create the case-api database role in a running Postgres (safe to rerun)
+	$(COMPOSE) exec -T postgres bash /docker-entrypoint-initdb.d/03-create-case-api-role.sh
+
+migrate-cases: $(ENV_FILE) $(GOOSE) ## Apply pending case-api (Postgres cases) migrations, needs make up
+	$(GOOSE_CASES) up
+
+migrate-cases-status: $(ENV_FILE) $(GOOSE) ## Show applied case-api migrations
+	$(GOOSE_CASES) status
+
+migrate-cases-down: $(ENV_FILE) $(GOOSE) ## Roll back the last case-api migration
+	$(GOOSE_CASES) down
 
 index-knowledge: $(ENV_FILE) ## Embed agent/knowledge/*.md into pgvector, needs make up, migrate and ollama with bge-m3
 	uv run --directory agent agent index-knowledge
