@@ -57,7 +57,7 @@ so pods reach `kafka`, `clickhouse`, `postgres`, `redis` and `keycloak` by name.
 
 ```bash
 make up migrate        # infra first
-make k8s-tools         # pinned kind, kubectl, helm, terraform into .tools/ (checksums verified)
+make k8s-tools         # pinned kind, kubectl, helm, terraform into .tools/ (SHA-256 pinned in the Makefile)
 make kind-deploy       # build images, Terraform: cluster + namespace, load images, Secret from .env, helm upgrade --install
 make kind-down         # delete the cluster
 ```
