@@ -10,6 +10,7 @@ x-go-service: &go-service
       limits:
         cpus: "0.5"
         memory: 256m
+        pids: 256
   networks: [infra]
 
 x-oidc: &oidc
@@ -44,7 +45,7 @@ services:
     <<: *go-service
     image: antifraud/case-api:${IMAGE_TAG:-dev}
     build: {context: ../.., dockerfile: deploy/docker/go.Dockerfile, args: {SERVICE: case-api}}
-    ports: ["127.0.0.1:8083:8083"]
+    ports: ["127.0.0.1:${CASE_API_PORT:-8083}:8083"]
     environment:
       <<: *oidc
       KAFKA_BROKERS: kafka:29092
@@ -59,7 +60,7 @@ services:
     <<: *go-service
     image: antifraud/gateway:${IMAGE_TAG:-dev}
     build: {context: ../.., dockerfile: deploy/docker/go.Dockerfile, args: {SERVICE: gateway}}
-    ports: ["127.0.0.1:8080:8080"]
+    ports: ["127.0.0.1:${GATEWAY_PORT:-8080}:8080"]
     environment:
       <<: *oidc
       CASE_API_URL: http://case-api:8083
@@ -67,7 +68,12 @@ services:
 
   ui:
     image: antifraud/ui:${IMAGE_TAG:-dev}
-    build: {context: ../../ui}
+    build:
+      context: ../../ui
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8080/api}
+        VITE_OIDC_AUTHORITY: ${VITE_OIDC_AUTHORITY:-http://localhost:8180/realms/antifraud}
+        VITE_OIDC_CLIENT_ID: ${VITE_OIDC_CLIENT_ID:-analyst-ui}
     restart: unless-stopped
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -78,7 +84,7 @@ services:
         limits:
           cpus: "0.25"
           memory: 64m
-    ports: ["127.0.0.1:5173:8080"]
+    ports: ["127.0.0.1:${UI_PORT:-5173}:8080"]
     networks: [infra]
 
 networks:

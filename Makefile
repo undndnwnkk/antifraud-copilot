@@ -351,7 +351,8 @@ ui-build: ## Build the analyst UI into ui/dist
 eval-replay: ## Replay the recorded agent eval run without any service or API key
 	uv run --directory agent agent eval-replay evals/runs/claude-opus-5-5.json
 
-down: $(ENV_FILE) ## Stop infra, keep data volumes
+down: $(ENV_FILE) ## Stop infra (and make app-up services), keep data volumes
+	$(APP_COMPOSE) down
 	$(COMPOSE) down
 
 ps: $(ENV_FILE) ## Show infra containers and their health
@@ -363,7 +364,8 @@ logs: $(ENV_FILE) ## Follow infra logs, e.g. make logs or make logs S=kafka
 smoke: $(ENV_FILE) ## Smoke-test running infra and gateway (run after make up)
 	ENV_FILE=$(ENV_FILE) COMPOSE_FILE=$(COMPOSE_FILE) GO=$(GO) ./scripts/smoke.sh
 
-clean: $(ENV_FILE) ## Stop infra and DELETE its data volumes
+clean: $(ENV_FILE) ## Stop infra (and make app-up services) and DELETE its data volumes
+	$(APP_COMPOSE) down
 	$(COMPOSE) down -v
 
 clean-bin: ## Remove build artifacts
