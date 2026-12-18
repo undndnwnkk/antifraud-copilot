@@ -1,0 +1,87 @@
+name: antifraud-app
+
+x-go-service: &go-service
+  restart: unless-stopped
+  read_only: true
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  deploy:
+    resources:
+      limits:
+        cpus: "0.5"
+        memory: 256m
+  networks: [infra]
+
+x-oidc: &oidc
+  OIDC_ISSUER: http://localhost:${KEYCLOAK_PORT:-8180}/realms/antifraud
+  OIDC_JWKS_URL: http://keycloak:8080/realms/antifraud/protocol/openid-connect/certs
+  OIDC_AUDIENCE: antifraud-api
+
+services:
+  ingest:
+    <<: *go-service
+    image: antifraud/ingest:${IMAGE_TAG:-dev}
+    build: {context: ../.., dockerfile: deploy/docker/go.Dockerfile, args: {SERVICE: ingest}}
+    environment:
+      KAFKA_BROKERS: kafka:29092
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_NATIVE_PORT: "9000"
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-antifraud}
+      CH_INGEST_USER: ${CH_INGEST_USER:-ingest}
+      CH_INGEST_PASSWORD: ${CH_INGEST_PASSWORD:?set CH_INGEST_PASSWORD in .env}
+
+  scoring:
+    <<: *go-service
+    image: antifraud/scoring:${IMAGE_TAG:-dev}
+    build: {context: ../.., dockerfile: deploy/docker/go.Dockerfile, args: {SERVICE: scoring}}
+    environment:
+      KAFKA_BROKERS: kafka:29092
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+
+  case-api:
+    <<: *go-service
+    image: antifraud/case-api:${IMAGE_TAG:-dev}
+    build: {context: ../.., dockerfile: deploy/docker/go.Dockerfile, args: {SERVICE: case-api}}
+    ports: ["127.0.0.1:8083:8083"]
+    environment:
+      <<: *oidc
+      KAFKA_BROKERS: kafka:29092
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-cases}
+      CASE_API_DB_USER: ${CASE_API_DB_USER:-case_api}
+      CASE_API_DB_PASSWORD: ${CASE_API_DB_PASSWORD:?set CASE_API_DB_PASSWORD in .env}
+      AUTO_INVESTIGATE: ${AUTO_INVESTIGATE:-false}
+
+  gateway:
+    <<: *go-service
+    image: antifraud/gateway:${IMAGE_TAG:-dev}
+    build: {context: ../.., dockerfile: deploy/docker/go.Dockerfile, args: {SERVICE: gateway}}
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      <<: *oidc
+      CASE_API_URL: http://case-api:8083
+      GATEWAY_CORS_ORIGINS: ${GATEWAY_CORS_ORIGINS:-http://localhost:5173}
+
+  ui:
+    image: antifraud/ui:${IMAGE_TAG:-dev}
+    build: {context: ../../ui}
+    restart: unless-stopped
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    tmpfs: [/tmp]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64m
+    ports: ["127.0.0.1:5173:8080"]
+    networks: [infra]
+
+networks:
+  infra:
+    name: antifraud_default
+    external: true
