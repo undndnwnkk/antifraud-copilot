@@ -6,6 +6,10 @@ image:
 
 secretName: antifraud-secrets
 
+rollout: ""
+
+heartbeatFile: /tmp/heartbeat
+
 networkPolicy:
   enabled: true
 
@@ -86,6 +90,7 @@ services:
       KNOWLEDGE_RO_USER: knowledge_ro
       KNOWLEDGE_MEMORY_USER: knowledge_memory
       AGENT_WORKER_MAX_INVESTIGATIONS: "10"
+      AGENT_WORKER_BUDGET_FILE: /data/investigations-spent
     secretEnv:
       - CH_AGENT_PASSWORD
       - ANTHROPIC_API_KEY

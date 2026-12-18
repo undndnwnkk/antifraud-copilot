@@ -23,6 +23,9 @@ HELM_VERSION          ?= v4.3.3
 HELM                  := $(TOOLS_DIR)/helm-$(HELM_VERSION)
 TERRAFORM_VERSION     ?= 1.17.3
 TERRAFORM             := $(TOOLS_DIR)/terraform-$(TERRAFORM_VERSION)
+KUBECTL_SHA256        ?= dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
+HELM_SHA256           ?= 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+TERRAFORM_SHA256      ?= c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510
 TOOLS_OS              := linux
 TOOLS_ARCH            := amd64
 
@@ -108,14 +111,14 @@ $(KUBECTL):
 	@echo "==> installing kubectl $(KUBECTL_VERSION)"
 	@mkdir -p $(TOOLS_DIR)
 	curl -fsSLo $@.tmp https://dl.k8s.io/release/$(KUBECTL_VERSION)/bin/$(TOOLS_OS)/$(TOOLS_ARCH)/kubectl
-	echo "$$(curl -fsSL https://dl.k8s.io/release/$(KUBECTL_VERSION)/bin/$(TOOLS_OS)/$(TOOLS_ARCH)/kubectl.sha256)  $@.tmp" | sha256sum -c -
+	echo "$(KUBECTL_SHA256)  $@.tmp" | sha256sum -c -
 	chmod +x $@.tmp && mv $@.tmp $@
 
 $(HELM):
 	@echo "==> installing helm $(HELM_VERSION)"
 	@mkdir -p $(TOOLS_DIR)
 	curl -fsSLo $@.tgz https://get.helm.sh/helm-$(HELM_VERSION)-$(TOOLS_OS)-$(TOOLS_ARCH).tar.gz
-	echo "$$(curl -fsSL https://get.helm.sh/helm-$(HELM_VERSION)-$(TOOLS_OS)-$(TOOLS_ARCH).tar.gz.sha256sum | cut -d' ' -f1)  $@.tgz" | sha256sum -c -
+	echo "$(HELM_SHA256)  $@.tgz" | sha256sum -c -
 	tar -xzf $@.tgz -O $(TOOLS_OS)-$(TOOLS_ARCH)/helm > $@.tmp && rm $@.tgz
 	chmod +x $@.tmp && mv $@.tmp $@
 
@@ -123,7 +126,7 @@ $(TERRAFORM):
 	@echo "==> installing terraform $(TERRAFORM_VERSION)"
 	@mkdir -p $(TOOLS_DIR)
 	curl -fsSLo $@.zip https://releases.hashicorp.com/terraform/$(TERRAFORM_VERSION)/terraform_$(TERRAFORM_VERSION)_$(TOOLS_OS)_$(TOOLS_ARCH).zip
-	echo "$$(curl -fsSL https://releases.hashicorp.com/terraform/$(TERRAFORM_VERSION)/terraform_$(TERRAFORM_VERSION)_SHA256SUMS | grep '_$(TOOLS_OS)_$(TOOLS_ARCH).zip' | cut -d' ' -f1)  $@.zip" | sha256sum -c -
+	echo "$(TERRAFORM_SHA256)  $@.zip" | sha256sum -c -
 	unzip -p $@.zip terraform > $@.tmp && rm $@.zip
 	chmod +x $@.tmp && mv $@.tmp $@
 
@@ -298,13 +301,13 @@ kind-load: $(KIND) ## Load the service images into the kind cluster
 
 k8s-secrets: $(ENV_FILE) $(KUBECTL) ## Create the services' Secret in the cluster from .env (only the keys they use)
 	@set -a && . "$(abspath $(ENV_FILE))" && set +a && \
-	args="" && for key in $(K8S_SECRET_KEYS); do args="$$args --from-literal=$$key=$${!key}"; done && \
-	$(KUBECTL) $(KUBECTX) -n $(K8S_NAMESPACE) create secret generic antifraud-secrets $$args --dry-run=client -o yaml | \
+	$(KUBECTL) $(KUBECTX) -n $(K8S_NAMESPACE) create secret generic antifraud-secrets --dry-run=client -o yaml \
+		--from-env-file=<(for key in $(K8S_SECRET_KEYS); do printf '%s=%s\n' "$$key" "$${!key}"; done) | \
 	$(KUBECTL) $(KUBECTX) -n $(K8S_NAMESPACE) apply -f - >/dev/null && echo "secret antifraud-secrets: $(words $(K8S_SECRET_KEYS)) keys"
 
 helm-deploy: $(HELM) ## Install or upgrade the chart in the kind cluster; extra flags: HELM_ARGS="--set services.agent.replicas=1"
 	$(HELM) upgrade --install $(HELM_RELEASE) $(HELM_CHART) --kube-context kind-$(KIND_CLUSTER) -n $(K8S_NAMESPACE) \
-		--set image.tag=$(IMAGE_TAG) --wait --timeout 5m $(HELM_ARGS)
+		--set image.tag=$(IMAGE_TAG) --set-string rollout="$$(date +%s)" --wait --timeout 5m $(HELM_ARGS)
 
 kind-deploy: images kind-up kind-load k8s-secrets helm-deploy ## Everything: build images, create the cluster, load, secret, deploy
 

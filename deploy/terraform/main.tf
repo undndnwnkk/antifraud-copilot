@@ -25,6 +25,7 @@ resource "kind_cluster" "this" {
 
 resource "null_resource" "compose_network" {
   triggers = {
+    cluster = kind_cluster.this.id
     node    = "${kind_cluster.this.name}-control-plane"
     network = var.compose_network
   }

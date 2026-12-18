@@ -20,6 +20,10 @@ spec:
     metadata:
       labels:
         {{- include "antifraud.labels" $ctx | nindent 8 }}
+      {{- if $.Values.rollout }}
+      annotations:
+        antifraud/rollout: {{ $.Values.rollout | quote }}
+      {{- end }}
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -55,6 +59,10 @@ spec:
             - name: CASE_API_URL
               value: {{ printf "http://%s:%v" (include "antifraud.fullname" (dict "root" $ "name" "case-api")) (index $.Values.services "case-api").port | quote }}
             {{- end }}
+            {{- if $svc.worker }}
+            - name: AGENT_HEARTBEAT_FILE
+              value: {{ $.Values.heartbeatFile | quote }}
+            {{- end }}
             {{- if eq $name "agent" }}
             - name: CASE_API_URL
               value: {{ printf "http://%s:%v" (include "antifraud.fullname" (dict "root" $ "name" "case-api")) (index $.Values.services "case-api").port | quote }}
@@ -84,7 +92,7 @@ spec:
           {{- else }}
           livenessProbe:
             exec:
-              command: ["python", "-c", "import os, sys, time; sys.exit(0 if time.time() - os.path.getmtime('/tmp/heartbeat') < 120 else 1)"]
+              command: ["python", "-c", "import os, sys, time; sys.exit(0 if time.time() - os.path.getmtime(os.environ['AGENT_HEARTBEAT_FILE']) < 120 else 1)"]
             initialDelaySeconds: 60
             periodSeconds: 30
           {{- end }}
