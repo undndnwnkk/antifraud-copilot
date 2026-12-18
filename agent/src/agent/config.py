@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     agent_worker_group: str = "agent"
     agent_worker_max_investigations: int = Field(default=10, ge=0)
     agent_heartbeat_file: Path | None = None
+    agent_worker_budget_file: Path | None = None
     case_alerts_path: Path = REPO_ROOT / "generator" / "data" / "alerts.jsonl"
     case_state_dir: Path = REPO_ROOT / "agent" / "data" / "cases"
     agent_max_steps: int = Field(default=12, ge=1)

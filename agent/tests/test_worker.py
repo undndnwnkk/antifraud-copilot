@@ -1,4 +1,5 @@
 import json
+import time
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -14,7 +15,7 @@ from agent.graph import build_graph
 from agent.llm.base import Usage
 from agent.loop import EventSink, Investigation
 from agent.store import FixtureCaseStore
-from agent.worker import CaseEvent, Outcome, Worker
+from agent.worker import CaseEvent, Heartbeat, Outcome, SpentBudget, Worker
 
 CASE_ID = UUID(int=1)
 ALERT = {
@@ -221,7 +222,8 @@ def test_run_stops_when_the_budget_is_used_up_and_leaves_the_request(tmp_path: P
         [b"not json", REQUESTED.model_dump_json().encode(), other.model_dump_json().encode()]
     )
     beats: list[int] = []
-    s.worker.run(source, source.empty, lambda: beats.append(1))
+    outcome = s.worker.run(source, source.empty, lambda: beats.append(1))
+    assert outcome is Outcome.OUT_OF_BUDGET
     assert source.committed == [0, 1]
     assert len(beats) >= 2
     assert s.worker.investigated == 1
@@ -245,3 +247,43 @@ def test_case_api_errors_are_retried_then_stop_the_run(tmp_path: Path) -> None:
 def test_case_event_needs_type_and_case(raw: bytes) -> None:
     with pytest.raises(ValueError):
         CaseEvent.model_validate_json(raw)
+
+
+def test_spent_budget_survives_a_restart(tmp_path: Path) -> None:
+    path = tmp_path / "data" / "spent"
+    first = SpentBudget(path)
+    assert first.spent() == 0
+    first.add()
+    first.add()
+    assert SpentBudget(path).spent() == 2
+
+
+def test_spending_is_counted_before_the_investigation_runs(tmp_path: Path) -> None:
+    s = Setup(tmp_path)
+    spent: list[int] = []
+
+    def explode(case: Case, on_event: EventSink) -> Investigation:
+        raise RuntimeError("killed mid-investigation")
+
+    s.worker = Worker(
+        s.store,
+        build_graph(s.store, explode, InMemorySaver(), lambda *_: None),
+        InMemorySaver(),
+        lambda *_: None,
+        lambda _: "queued",
+        5,
+        sleep=lambda _: None,
+        on_spend=lambda: spent.append(1),
+    )
+    with pytest.raises(RuntimeError):
+        s.worker.handle(REQUESTED)
+    assert spent == [1]
+
+
+def test_heartbeat_beats_while_work_blocks(tmp_path: Path) -> None:
+    path = tmp_path / "heartbeat"
+    with Heartbeat(path, interval=0.01):
+        time.sleep(0.05)
+        first = path.stat().st_mtime_ns
+        time.sleep(0.05)
+        assert path.stat().st_mtime_ns > first

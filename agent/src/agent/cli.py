@@ -4,6 +4,7 @@ import signal
 import sys
 import threading
 from collections.abc import Iterable, Sequence
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from typing import Any, TextIO
 from uuid import UUID
@@ -29,7 +30,7 @@ from agent.rag.indexer import KNOWLEDGE_DIR, index_knowledge
 from agent.store import CaseAlreadyDecidedError, CaseNotFoundError
 from agent.tools.catalog import first_line
 from agent.tools.registry import ClickHouseRunner, describe_validation_error
-from agent.worker import Worker, make_consumer
+from agent.worker import Heartbeat, Outcome, SpentBudget, Worker, make_consumer
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -288,22 +289,35 @@ def run_worker(settings: Settings, args: argparse.Namespace, out: TextIO) -> int
             if not isinstance(store, ApiCaseStore):
                 out.write("the worker needs CASE_STORE=api\n")
                 return EXIT_USAGE
+            budget = (
+                SpentBudget(api_settings.agent_worker_budget_file)
+                if api_settings.agent_worker_budget_file
+                else None
+            )
+            spent = budget.spent() if budget else 0
+            left = max(limit - spent, 0)
             worker = Worker(
                 store,
                 app.graph,
                 app.checkpointer,
                 app.knowledge.remember,
                 lambda case_id: store.detail(case_id).status,
-                limit,
+                left,
+                on_spend=budget.add if budget else lambda: None,
             )
             out.write(
                 f"worker: {api_settings.case_api_url}, group {api_settings.agent_worker_group}, "
-                f"up to {limit} investigations\n"
+                f"{left} of {limit} investigations left\n"
             )
             out.flush()
             beat = api_settings.agent_heartbeat_file
-            worker.run(consumer, stop.is_set, (lambda: beat.touch()) if beat else (lambda: None))
-            out.write(f"worker stopped after {worker.investigated} investigations\n")
+            with Heartbeat(beat) if beat else nullcontext():
+                outcome = worker.run(consumer, stop.is_set)
+                out.write(f"worker stopped after {worker.investigated} investigations\n")
+                if outcome is Outcome.OUT_OF_BUDGET and not stop.is_set():
+                    out.write("investigation budget used up: idle until stopped\n")
+                    out.flush()
+                    stop.wait()
     finally:
         consumer.close()
     return EXIT_OK
