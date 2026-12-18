@@ -28,7 +28,7 @@ flowchart LR
 
 Contracts: [api/case-api.openapi.yaml](api/case-api.openapi.yaml) (REST) and [api/events.md](api/events.md) (Kafka topics).
 
-**Stack:** Go · Kafka (KRaft) · ClickHouse · Redis · PostgreSQL · Keycloak · Python · LangGraph · Claude Agent SDK · Langfuse · Grafana · Docker → Kubernetes · Terraform
+**Stack:** Go · Kafka (KRaft) · ClickHouse · Redis · PostgreSQL · Keycloak · Python · LangGraph · Claude · React · Langfuse · Grafana · Docker · Kubernetes (kind, Helm) · Terraform · GitHub Actions
 
 ## Quick start
 
@@ -49,6 +49,22 @@ Changed DB credentials in `.env` after the first `make up`? Run `make clean && m
 Volume from before phase 6? Run `make up cases-db migrate`: it adds the `case_api` role and the cases schema; Keycloak imports realm `antifraud` on its next start.
 
 The agent's knowledge base needs a local [Ollama](https://ollama.com) with the embedding model: `ollama serve`, `ollama pull bge-m3`, then `make index-knowledge`.
+
+## Kubernetes (kind)
+
+The services run in a local kind cluster; the infra stays in Docker Compose and the cluster joins its network,
+so pods reach `kafka`, `clickhouse`, `postgres`, `redis` and `keycloak` by name.
+
+```bash
+make up migrate        # infra first
+make k8s-tools         # pinned kind, kubectl, helm, terraform into .tools/ (SHA-256 pinned in the Makefile)
+make kind-deploy       # build images, Terraform: cluster + namespace, load images, Secret from .env, helm upgrade --install
+make kind-down         # delete the cluster
+```
+
+kind maps the gateway to http://localhost:8080 and the UI to http://localhost:5173, the same URLs as local
+development (stop locally running services first). The agent worker is deployed with 0 replicas, since every
+investigation costs LLM tokens: `make helm-deploy HELM_ARGS="--set services.agent.replicas=1"`.
 
 ## Ports
 
@@ -106,5 +122,6 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/
 - ✅ 5 Evals from ground truth with recording and replay in CI, Claude vs a local model, Prometheus, Grafana and Langfuse
 - ✅ 6 Go services: ingest (idempotent, DLQ), scoring (Redis), case-api (Postgres, outbox), gateway (Keycloak JWT); generator to Kafka, agent worker on case-api
 - ✅ 7 Analyst UI ([ui/](ui/)): React + Vite, Keycloak sign-in with Auth Code + PKCE, case queue, the agent's dossier with the data behind each claim, approve / reject for analysts, read-only for auditors
+- ✅ 8 DevOps: images per service (non-root, health checks), Helm chart with limits and network policies, kind cluster by Terraform, GitHub Actions CI
 
 Progress, measurements and what is left: [docs/PROGRESS.md](docs/PROGRESS.md).

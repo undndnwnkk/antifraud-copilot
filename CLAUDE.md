@@ -15,6 +15,9 @@ Brief for AI assistants working in this repo. What the project is, architecture,
 - `ui/` — analyst UI: React + Vite + TypeScript, `oidc-client-ts` for Keycloak (Auth Code + PKCE), talks only to the gateway (`src/api.ts`).
 - `api/` — API contracts: `case-api.openapi.yaml` (REST, also what the gateway exposes) and `events.md` (Kafka topics, keys, payloads).
 - `deploy/compose/` — local infra (docker compose) and Postgres init scripts.
+- `deploy/docker/go.Dockerfile` — one multi-stage Dockerfile for every Go service (`--build-arg SERVICE=...`); `agent/Dockerfile`, `ui/Dockerfile` (+ `ui/nginx.conf`) for the others.
+- `deploy/helm/antifraud/` — Helm chart of the services; one Deployment template ranges over `values.services`.
+- `deploy/terraform/` — kind cluster, compose network join and namespace (with a ResourceQuota).
 - `deploy/clickhouse/users.d/` — ClickHouse users from config: `agent.xml` defines the agent's read-only `agent_ro`, `ingest.xml` the ingest service's writer.
 - `deploy/keycloak/antifraud-realm.json` — realm imported by Keycloak on its first start; `${VAR}` placeholders are filled from the container env.
 - `migrations/clickhouse/` — goose SQL migrations for ClickHouse (`make migrate-*`).
@@ -50,6 +53,10 @@ make cases-db              # create the case_api role in an existing Postgres vo
 make index-knowledge       # embed agent/knowledge/*.md into pgvector; needs ollama serve and ollama pull bge-m3
 make eval-replay           # replay the recorded agent eval run, no services; live runs: agent eval-run (see agent/README.md)
 make ui-install ui-dev     # analyst UI on :5173 (npm ci, Vite); make ui-lint ui-test ui-build
+make images                # build every service image (antifraud/<name>:dev); one: make image-gateway, image-agent, image-ui
+make k8s-tools             # pinned kind, kubectl, helm, terraform into .tools/
+make kind-deploy           # images + Terraform cluster + kind load + Secret from .env + helm upgrade --install; make kind-down
+make helm-lint tf-check    # what CI checks for the chart and Terraform
 make obs-up                # Prometheus, Pushgateway, Grafana :3001, Langfuse :3000 (~3 GB RAM); make obs-down
 make migrate-create NAME=add_merchants   # new goose SQL migration in migrations/clickhouse/
 ```
@@ -91,6 +98,13 @@ make migrate-create NAME=add_merchants   # new goose SQL migration in migrations
 - **Ingest user.** The ingest service writes as `ingest` (`CH_INGEST_USER`, `CH_INGEST_PASSWORD`, `deploy/clickhouse/users.d/ingest.xml`): `SELECT, INSERT` on `antifraud.payments` only. `SELECT` is needed because the insert feeds `client_daily_mv`, which reads the new rows as the inserting user.
 - **Agent queries** live in `agent/queries/*.sql`, one query per file, each an agent tool (`agent/src/agent/tools/catalog.py`): ClickHouse parameters `{name:Type}` only, a `client_id` filter, a fixed `LIMIT`, no database prefix. Rules and timings: `agent/queries/README.md`; tests: `agent/tests/test_agent_queries.py`.
 - **Benchmarks:** `docs/benchmarks.md`.
+
+## Deploy
+
+- **Images:** non-root (Go: distroless `65532`, agent `10001`, UI nginx-unprivileged `101`; numeric, so `runAsNonRoot` can verify it), `HEALTHCHECK` in each (Go binaries answer `<binary> healthcheck`, the worker's heartbeat file, nginx `/healthz`), no secrets: everything comes from env at run time. UI settings (`VITE_*`) are baked in at build time through build args.
+- **Chart:** every pod runs with `runAsNonRoot`, `readOnlyRootFilesystem`, no privilege escalation, all capabilities dropped, seccomp `RuntimeDefault`, no service account token, requests and limits; writable `emptyDir` only where needed (`/tmp`, the worker's `/data`). Secrets come from the Secret `antifraud-secrets` (`make k8s-secrets` builds it from `.env`); each service gets only its keys (`secretEnv`). NetworkPolicy: deny ingress by default, gateway and UI open, case-api only from gateway and the agent. The namespace enforces Pod Security `restricted`.
+- **kind and the infra:** the cluster joins the compose network (`antifraud_default`), so `values.yaml` uses compose names and container ports (`postgres:5432`, `kafka:29092`). Services fetch JWKS from `keycloak:8080` while tokens keep `iss` `http://localhost:8180/realms/antifraud`. NodePorts 30080 (gateway) and 30173 (UI) are mapped to host 8080 and 5173.
+- **Agent in the cluster:** 0 replicas by default (LLM cost); it has no route to the host's Ollama, so knowledge search fails as a tool error there. Its spend limit is counted in `AGENT_WORKER_BUDGET_FILE` on the pod volume, so a restarted container does not get a fresh budget; out of budget it idles. Every `make helm-deploy` rolls the pods (annotation `antifraud/rollout`), because image tags stay `dev`.
 
 ## Kafka and the Go services
 
@@ -148,6 +162,7 @@ make migrate-create NAME=add_merchants   # new goose SQL migration in migrations
 make lint test smoke       # smoke needs make up first
 make test-integration      # Go services against real Kafka, ClickHouse, Redis, Postgres, Keycloak
 make ui-lint ui-test       # when ui/ changed
+make helm-lint tf-check    # when deploy/ changed
 ```
 
 All of them must pass before you call a change done.

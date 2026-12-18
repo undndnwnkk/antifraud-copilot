@@ -1,0 +1,123 @@
+{{- range $name, $svc := .Values.services }}
+{{- $ctx := dict "root" $ "name" $name }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "antifraud.fullname" $ctx }}
+  labels:
+    {{- include "antifraud.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ $svc.replicas }}
+  {{- if $svc.worker }}
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "antifraud.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "antifraud.labels" $ctx | nindent 8 }}
+      {{- if $.Values.rollout }}
+      annotations:
+        antifraud/rollout: {{ $.Values.rollout | quote }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: {{ if $svc.worker }}60{{ else }}20{{ end }}
+      containers:
+        - name: {{ $name }}
+          image: {{ include "antifraud.image" $ctx }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            {{- if $svc.port }}
+            - name: PORT
+              value: {{ $svc.port | quote }}
+            {{- end }}
+            - name: KAFKA_BROKERS
+              value: {{ $.Values.kafkaBrokers | quote }}
+            {{- if not $svc.worker }}
+            - name: OIDC_ISSUER
+              value: {{ $.Values.oidc.issuer | quote }}
+            - name: OIDC_JWKS_URL
+              value: {{ $.Values.oidc.jwksUrl | quote }}
+            - name: OIDC_AUDIENCE
+              value: {{ $.Values.oidc.audience | quote }}
+            {{- end }}
+            {{- if eq $name "gateway" }}
+            - name: CASE_API_URL
+              value: {{ printf "http://%s:%v" (include "antifraud.fullname" (dict "root" $ "name" "case-api")) (index $.Values.services "case-api").port | quote }}
+            {{- end }}
+            {{- if $svc.worker }}
+            - name: AGENT_HEARTBEAT_FILE
+              value: {{ $.Values.heartbeatFile | quote }}
+            {{- end }}
+            {{- if eq $name "agent" }}
+            - name: CASE_API_URL
+              value: {{ printf "http://%s:%v" (include "antifraud.fullname" (dict "root" $ "name" "case-api")) (index $.Values.services "case-api").port | quote }}
+            {{- end }}
+            {{- range $key, $value := $svc.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- range $key := $svc.secretEnv }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.secretName }}
+                  key: {{ $key }}
+            {{- end }}
+          {{- if $svc.port }}
+          ports:
+            - name: http
+              containerPort: {{ $svc.port }}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          {{- else }}
+          livenessProbe:
+            exec:
+              command: ["python", "-c", "import os, sys, time; sys.exit(0 if time.time() - os.path.getmtime(os.environ['AGENT_HEARTBEAT_FILE']) < 120 else 1)"]
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          {{- end }}
+          resources:
+            {{- toYaml $svc.resources | nindent 12 }}
+          {{- if or $svc.writableTmp $svc.dataVolume }}
+          volumeMounts:
+            {{- if $svc.writableTmp }}
+            - name: tmp
+              mountPath: /tmp
+            {{- end }}
+            {{- if $svc.dataVolume }}
+            - name: data
+              mountPath: /data
+            {{- end }}
+          {{- end }}
+      {{- if or $svc.writableTmp $svc.dataVolume }}
+      volumes:
+        {{- if $svc.writableTmp }}
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+        {{- end }}
+        {{- if $svc.dataVolume }}
+        - name: data
+          emptyDir: {sizeLimit: 256Mi}
+        {{- end }}
+      {{- end }}
+{{- end }}

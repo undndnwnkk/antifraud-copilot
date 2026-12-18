@@ -1,7 +1,9 @@
 import logging
+import threading
 import time
 from collections.abc import Callable
 from enum import StrEnum
+from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID
 
@@ -68,12 +70,14 @@ class Worker:
         max_investigations: int,
         attempts: int = 3,
         sleep: Callable[[float], None] = time.sleep,
+        on_spend: Callable[[], None] = lambda: None,
     ) -> None:
         self._store = store
         self._graph = graph
         self._checkpointer = checkpointer
         self._remember_case = remember
         self._status_of = status_of
+        self._on_spend = on_spend
         self._left = max_investigations
         self._attempts = attempts
         self._sleep = sleep
@@ -94,6 +98,7 @@ class Worker:
         if self._left <= 0:
             return Outcome.OUT_OF_BUDGET
         self._left -= 1
+        self._on_spend()
         config = thread_config(case_id)
         if self._graph.get_state(config).values:
             self._checkpointer.delete_thread(str(case_id))
@@ -168,8 +173,14 @@ class Worker:
                 self._sleep(2.0**attempt)
         return Outcome.SKIPPED
 
-    def run(self, source: EventSource, stopped: Callable[[], bool]) -> None:
+    def run(
+        self,
+        source: EventSource,
+        stopped: Callable[[], bool],
+        heartbeat: Callable[[], None] = lambda: None,
+    ) -> Outcome | None:
         while not stopped():
+            heartbeat()
             message = source.poll(1.0)
             if message is None:
                 continue
@@ -191,8 +202,48 @@ class Worker:
                     event.case_id,
                 )
             if outcome in STOPS:
-                return
+                return outcome
             source.commit(message)
+        return None
+
+
+class SpentBudget:
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def spent(self) -> int:
+        try:
+            return int(self._path.read_text().strip() or "0")
+        except FileNotFoundError:
+            return 0
+
+    def add(self) -> None:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self._path.with_suffix(".tmp")
+        tmp.write_text(str(self.spent() + 1))
+        tmp.replace(self._path)
+
+
+class Heartbeat:
+    def __init__(self, path: Path, interval: float = 15.0) -> None:
+        self._path = path
+        self._interval = interval
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._beat, name="heartbeat", daemon=True)
+
+    def _beat(self) -> None:
+        while True:
+            self._path.touch()
+            if self._stop.wait(self._interval):
+                return
+
+    def __enter__(self) -> "Heartbeat":
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._stop.set()
+        self._thread.join(timeout=5)
 
 
 class KafkaEvents:

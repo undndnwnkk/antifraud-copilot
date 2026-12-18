@@ -15,6 +15,20 @@ GOLANGCI_LINT         := $(TOOLS_DIR)/golangci-lint-$(GOLANGCI_LINT_VERSION)
 GOOSE_VERSION         ?= v3.30.2
 GOOSE                 := $(TOOLS_DIR)/goose-$(GOOSE_VERSION)
 
+KIND_VERSION          ?= v0.33.0
+KIND                  := $(TOOLS_DIR)/kind-$(KIND_VERSION)
+KUBECTL_VERSION       ?= v1.37.4
+KUBECTL               := $(TOOLS_DIR)/kubectl-$(KUBECTL_VERSION)
+HELM_VERSION          ?= v4.3.3
+HELM                  := $(TOOLS_DIR)/helm-$(HELM_VERSION)
+TERRAFORM_VERSION     ?= 1.17.3
+TERRAFORM             := $(TOOLS_DIR)/terraform-$(TERRAFORM_VERSION)
+KUBECTL_SHA256        ?= dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
+HELM_SHA256           ?= 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+TERRAFORM_SHA256      ?= c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510
+TOOLS_OS              := linux
+TOOLS_ARCH            := amd64
+
 MIGRATIONS_DIR ?= migrations/clickhouse
 GOOSE_TABLE    ?= default.goose_db_version
 KNOWLEDGE_MIGRATIONS_DIR ?= migrations/knowledge
@@ -40,7 +54,8 @@ endef
 	migrate-create migrate-down migrate-knowledge migrate-knowledge-status migrate-knowledge-down \
 	knowledge-db index-knowledge obs-up obs-down obs-ps eval-replay topics \
 	cases-db migrate-cases migrate-cases-status migrate-cases-down test-integration worker \
-	ui-install ui-dev ui-lint ui-test ui-build
+	ui-install ui-dev ui-lint ui-test ui-build k8s-tools images \
+	kind-up kind-load k8s-secrets helm-deploy kind-deploy kind-down helm-lint tf-check
 
 help: ## Show this help
 	@echo "Usage: make <target>"
@@ -85,6 +100,37 @@ $(GOLANGCI_LINT):
 	@mkdir -p $(TOOLS_DIR)
 	GOBIN=$(TOOLS_DIR) $(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 	@mv $(TOOLS_DIR)/golangci-lint $@
+
+$(KIND):
+	@echo "==> installing kind $(KIND_VERSION)"
+	@mkdir -p $(TOOLS_DIR)
+	GOBIN=$(TOOLS_DIR) $(GO) install sigs.k8s.io/kind@$(KIND_VERSION)
+	@mv $(TOOLS_DIR)/kind $@
+
+$(KUBECTL):
+	@echo "==> installing kubectl $(KUBECTL_VERSION)"
+	@mkdir -p $(TOOLS_DIR)
+	curl -fsSLo $@.tmp https://dl.k8s.io/release/$(KUBECTL_VERSION)/bin/$(TOOLS_OS)/$(TOOLS_ARCH)/kubectl
+	echo "$(KUBECTL_SHA256)  $@.tmp" | sha256sum -c -
+	chmod +x $@.tmp && mv $@.tmp $@
+
+$(HELM):
+	@echo "==> installing helm $(HELM_VERSION)"
+	@mkdir -p $(TOOLS_DIR)
+	curl -fsSLo $@.tgz https://get.helm.sh/helm-$(HELM_VERSION)-$(TOOLS_OS)-$(TOOLS_ARCH).tar.gz
+	echo "$(HELM_SHA256)  $@.tgz" | sha256sum -c -
+	tar -xzf $@.tgz -O $(TOOLS_OS)-$(TOOLS_ARCH)/helm > $@.tmp && rm $@.tgz
+	chmod +x $@.tmp && mv $@.tmp $@
+
+$(TERRAFORM):
+	@echo "==> installing terraform $(TERRAFORM_VERSION)"
+	@mkdir -p $(TOOLS_DIR)
+	curl -fsSLo $@.zip https://releases.hashicorp.com/terraform/$(TERRAFORM_VERSION)/terraform_$(TERRAFORM_VERSION)_$(TOOLS_OS)_$(TOOLS_ARCH).zip
+	echo "$(TERRAFORM_SHA256)  $@.zip" | sha256sum -c -
+	unzip -p $@.zip terraform > $@.tmp && rm $@.zip
+	chmod +x $@.tmp && mv $@.tmp $@
+
+k8s-tools: $(KIND) $(KUBECTL) $(HELM) $(TERRAFORM) ## Install pinned kind, kubectl, helm and terraform into .tools/
 
 $(GOOSE):
 	@echo "==> installing goose $(GOOSE_VERSION)"
@@ -220,6 +266,62 @@ obs-ps: $(ENV_FILE) ## Show observability containers
 
 worker: $(ENV_FILE) ## Run the agent worker: investigations requested in case-api (costs LLM tokens), needs case-api
 	uv run --directory agent agent worker
+
+IMAGE_PREFIX ?= antifraud
+IMAGE_TAG    ?= dev
+IMAGES       := $(addprefix $(IMAGE_PREFIX)/,$(SERVICES) agent ui)
+
+images: $(addprefix image-,$(SERVICES)) image-agent image-ui ## Build every service image ($(IMAGE_PREFIX)/<name>:$(IMAGE_TAG))
+
+image-agent: ## Build the agent worker image
+	docker build -t $(IMAGE_PREFIX)/agent:$(IMAGE_TAG) agent
+
+image-ui: ## Build the analyst UI image (nginx)
+	docker build -t $(IMAGE_PREFIX)/ui:$(IMAGE_TAG) ui
+
+image-%: ## Build one Go service image, e.g. make image-gateway
+	$(call require_service,$*)
+	docker build -f deploy/docker/go.Dockerfile --build-arg SERVICE=$* -t $(IMAGE_PREFIX)/$*:$(IMAGE_TAG) .
+
+KIND_CLUSTER   ?= antifraud
+K8S_NAMESPACE  ?= antifraud
+HELM_RELEASE   ?= antifraud
+HELM_CHART     := deploy/helm/antifraud
+TF_DIR         := deploy/terraform
+KUBECTX        := --context kind-$(KIND_CLUSTER)
+K8S_SECRET_KEYS := CH_INGEST_PASSWORD REDIS_PASSWORD CASE_API_DB_PASSWORD CH_AGENT_PASSWORD ANTHROPIC_API_KEY \
+	AGENT_CLIENT_SECRET KNOWLEDGE_RO_PASSWORD KNOWLEDGE_MEMORY_PASSWORD
+
+kind-up: $(TERRAFORM) ## Create the kind cluster and namespace with Terraform, joined to the compose network; needs make up
+	$(TERRAFORM) -chdir=$(TF_DIR) init -input=false
+	$(TERRAFORM) -chdir=$(TF_DIR) apply -input=false -auto-approve -var cluster_name=$(KIND_CLUSTER) -var namespace=$(K8S_NAMESPACE)
+
+kind-load: $(KIND) ## Load the service images into the kind cluster
+	@for image in $(IMAGES); do $(KIND) load docker-image --name $(KIND_CLUSTER) $$image:$(IMAGE_TAG); done
+
+k8s-secrets: $(ENV_FILE) $(KUBECTL) ## Create the services' Secret in the cluster from .env (only the keys they use)
+	@set -a && . "$(abspath $(ENV_FILE))" && set +a && \
+	$(KUBECTL) $(KUBECTX) -n $(K8S_NAMESPACE) create secret generic antifraud-secrets --dry-run=client -o yaml \
+		--from-env-file=<(for key in $(K8S_SECRET_KEYS); do printf '%s=%s\n' "$$key" "$${!key}"; done) | \
+	$(KUBECTL) $(KUBECTX) -n $(K8S_NAMESPACE) apply -f - >/dev/null && echo "secret antifraud-secrets: $(words $(K8S_SECRET_KEYS)) keys"
+
+helm-deploy: $(HELM) ## Install or upgrade the chart in the kind cluster; extra flags: HELM_ARGS="--set services.agent.replicas=1"
+	$(HELM) upgrade --install $(HELM_RELEASE) $(HELM_CHART) --kube-context kind-$(KIND_CLUSTER) -n $(K8S_NAMESPACE) \
+		--set image.tag=$(IMAGE_TAG) --set-string rollout="$$(date +%s)" --wait --timeout 5m $(HELM_ARGS)
+
+kind-deploy: images kind-up kind-load k8s-secrets helm-deploy ## Everything: build images, create the cluster, load, secret, deploy
+
+kind-down: $(TERRAFORM) ## Delete the kind cluster
+	$(TERRAFORM) -chdir=$(TF_DIR) destroy -input=false -auto-approve -var cluster_name=$(KIND_CLUSTER) -var namespace=$(K8S_NAMESPACE)
+
+helm-lint: $(HELM) ## Lint and render the Helm chart
+	$(HELM) lint $(HELM_CHART)
+	$(HELM) template $(HELM_RELEASE) $(HELM_CHART) --set services.agent.replicas=1 >/dev/null
+
+tf-check: $(TERRAFORM) ## Check Terraform formatting and validate the configuration
+	$(TERRAFORM) -chdir=$(TF_DIR) fmt -check -recursive
+	$(TERRAFORM) -chdir=$(TF_DIR) init -input=false -backend=false >/dev/null
+	$(TERRAFORM) -chdir=$(TF_DIR) validate
 
 UI_DIR := ui
 

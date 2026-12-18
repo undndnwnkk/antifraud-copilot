@@ -1,0 +1,99 @@
+image:
+  registry: ""
+  prefix: antifraud
+  tag: dev
+  pullPolicy: IfNotPresent
+
+secretName: antifraud-secrets
+
+rollout: ""
+
+heartbeatFile: /tmp/heartbeat
+
+networkPolicy:
+  enabled: true
+
+oidc:
+  issuer: http://localhost:8180/realms/antifraud
+  jwksUrl: http://keycloak:8080/realms/antifraud/protocol/openid-connect/certs
+  audience: antifraud-api
+
+kafkaBrokers: kafka:29092
+
+goResources: &goResources
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {cpu: 500m, memory: 256Mi}
+
+services:
+  ingest:
+    port: 8081
+    replicas: 1
+    resources: *goResources
+    env:
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_NATIVE_PORT: "9000"
+      CLICKHOUSE_DB: antifraud
+      CH_INGEST_USER: ingest
+    secretEnv: [CH_INGEST_PASSWORD]
+  scoring:
+    port: 8082
+    replicas: 1
+    resources: *goResources
+    env:
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+    secretEnv: [REDIS_PASSWORD]
+  case-api:
+    port: 8083
+    replicas: 1
+    resources: *goResources
+    env:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: cases
+      CASE_API_DB_USER: case_api
+      AUTO_INVESTIGATE: "false"
+    secretEnv: [CASE_API_DB_PASSWORD]
+  gateway:
+    port: 8080
+    replicas: 1
+    nodePort: 30080
+    resources: *goResources
+    env:
+      GATEWAY_CORS_ORIGINS: http://localhost:5173
+    secretEnv: []
+  ui:
+    port: 8080
+    replicas: 1
+    nodePort: 30173
+    writableTmp: true
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {cpu: 200m, memory: 64Mi}
+    env: {}
+    secretEnv: []
+  agent:
+    replicas: 0
+    worker: true
+    writableTmp: true
+    dataVolume: true
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {cpu: "1", memory: 1Gi}
+    env:
+      CH_URL: http://clickhouse:8123/antifraud
+      CH_AGENT_USER: agent_ro
+      LLM_PROVIDER: anthropic
+      LLM_MODEL: claude-opus-5-5
+      OIDC_ISSUER: http://keycloak:8080/realms/antifraud
+      KNOWLEDGE_URL: postgresql://postgres:5432/knowledge
+      KNOWLEDGE_RO_USER: knowledge_ro
+      KNOWLEDGE_MEMORY_USER: knowledge_memory
+      AGENT_WORKER_MAX_INVESTIGATIONS: "10"
+      AGENT_WORKER_BUDGET_FILE: /data/investigations-spent
+    secretEnv:
+      - CH_AGENT_PASSWORD
+      - ANTHROPIC_API_KEY
+      - AGENT_CLIENT_SECRET
+      - KNOWLEDGE_RO_PASSWORD
+      - KNOWLEDGE_MEMORY_PASSWORD

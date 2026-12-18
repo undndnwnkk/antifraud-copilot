@@ -13,7 +13,8 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 | 4 | RAG: 14 policy and typology documents, `bge-m3` embeddings via Ollama, pgvector `knowledge` database, `search_policies`, `search_similar_cases`, case memory, retrieval eval | #3 |
 | 5 | Evals from ground truth, recording and replay, CI on a small set, Ollama provider, Claude vs qwen3:8b, Prometheus/Grafana and Langfuse | #4 |
 | 6 | Go services ingest, scoring, case-api, gateway; generator to Kafka; Keycloak realm import; agent worker on case-api with client credentials | #5 |
-| 7 | Analyst UI: React + Vite, Keycloak Auth Code + PKCE, case queue, dossier with evidence data, approve / reject | in progress |
+| 7 | Analyst UI: React + Vite, Keycloak Auth Code + PKCE, case queue, dossier with evidence data, approve / reject | #6 |
+| 8 | Images, Helm chart, kind cluster by Terraform, GitHub Actions CI | in progress |
 
 ### Phase 3 in detail
 
@@ -66,6 +67,18 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 - [x] 32 Vitest tests (sign-in callback once under StrictMode, Keycloak errors, sign-out return, refresh-token renewal, 401 handling, API client, money formatting, routing, decision flow, auditor without decision buttons, a fresh form per case, polling with fake timers, dossier with evidence data, queue filters); ESLint with type-aware rules (`no-floating-promises`, `no-misused-promises`); `make ui-lint ui-test ui-build`.
 - [x] Review fixes: per-case state reset on navigation, sign-in errors and the post-logout redirect handled, sign-out on 401, PKCE state in `sessionStorage`, error messages announced (`role="alert"`).
 - [x] Checked against the running stack on 2026-12-18 with a script that goes through the same steps as the browser: Keycloak refuses an authorization request without PKCE and a code with a wrong verifier (`invalid_grant`), gives tokens and a refresh token for the right verifier with CORS for `http://localhost:5173`; the gateway answers the preflight and `GET /api/me` and the queue with that token. A visual check in a browser was not done: the browser extension was not connected.
+
+### Phase 8 in detail
+
+- [x] Images: one multi-stage Dockerfile for the four Go services (distroless static, 18–28 MB), the agent worker (python slim + uv, 449 MB, mostly LangGraph, Anthropic and Langfuse dependencies), the UI (nginx-unprivileged, 83 MB). All non-root with numeric UIDs, all with a `HEALTHCHECK`, no secrets inside.
+- [x] Helm chart `deploy/helm/antifraud`: Deployments and Services from one list in `values.yaml`, requests and limits, readiness and liveness probes, restricted security context, read-only root filesystem, secrets per service from one Secret, NetworkPolicies.
+- [x] Terraform (`tehcyx/kind`, `kubernetes`, `null` providers, pinned, lock file committed): kind cluster with port mappings, join to the compose network, namespace with Pod Security `restricted` and a ResourceQuota.
+- [x] `make k8s-tools` installs pinned kind, kubectl, helm, terraform into `.tools/` and checks their SHA-256; `make kind-deploy` builds, creates, loads, creates the Secret and installs.
+- [x] GitHub Actions `ci.yml`: Go lint, race-enabled unit tests and build; Python lint and tests; UI lint, tests and build; Helm lint and Terraform validate; all image builds; Go integration tests and smoke on the compose infra in the runner. Actions pinned by commit SHA, read-only token.
+- [x] Review fixes: the worker's heartbeat comes from a thread (a long investigation no longer fails the liveness probe), spending is counted in a file on the pod's volume before each investigation and a worker out of budget idles instead of exiting, so restarts cannot reset the LLM limit; tool checksums pinned in the Makefile; the Secret is built from a process substitution, not command-line arguments; every `helm-deploy` rolls the pods; Terraform re-joins a replaced cluster to the compose network; nginx sends a CSP and the security headers on every location.
+- [x] CI green on the first runs of the branch, including integration tests and smoke on a fresh runner with `.env.example`.
+- [x] The agent worker deployed in kind with a budget of 0 (no API calls): connected to Kafka and case-api, heartbeat 14 s old, Ready, no restarts; scaled back to 0.
+- [x] Checked on 2026-12-18 in kind (v0.33, Kubernetes 1.37): all five services Ready with 0 restarts; gateway on localhost:8080 accepted a Keycloak token (JWKS fetched from the compose Keycloak) and returned cases from case-api in the cluster, which read the compose Postgres; UI on localhost:5173 answered; a malformed payment sent to Kafka was consumed by ingest in the cluster and went to `payments.dlq`; the UI pod could not reach case-api (NetworkPolicy), but could reach the gateway. The kind node used 751 MiB; the namespace's quota showed requests 210m CPU / 272 MiB and limits 2.2 CPU / 1088 MiB.
 
 ## Measurements
 
@@ -173,8 +186,8 @@ Setup: `claude-opus-5-5`, effort `medium`, automatic prompt caching, default dat
 
 ## Left
 
-- Phase 7: review, PR.
-- Phases 8–9: DevOps (Docker, Helm, kind, Terraform, CI), final README.
+- Phase 8: review, PR.
+- Phase 9: final README, demo, resume lines.
 
 ## Simplifications
 
@@ -190,6 +203,11 @@ Setup: `claude-opus-5-5`, effort `medium`, automatic prompt caching, default dat
 - `AUTO_INVESTIGATE` is off: an analyst starts each investigation, so a burst of alerts cannot spend the LLM budget. The worker also stops after `AGENT_WORKER_MAX_INVESTIGATIONS`.
 - Realm client `antifraud-dev` allows the password grant for local scripts and tests; it must not exist outside a dev realm.
 - The Go services log batch statistics but do not export Prometheus metrics yet.
+- One parameterized Dockerfile builds every Go service image instead of four copies that would differ in one word; each service still gets its own image.
+- In kind only the services run; Kafka, ClickHouse, Postgres, Redis and Keycloak stay in Compose (chosen to fit the 15 GB laptop). Images are loaded with `kind load`, there is no registry. The generator stays a host command.
+- The UI's settings are baked in at image build time (`VITE_*` build args); another environment needs another build or a runtime config file.
+- The agent worker in the cluster has 0 replicas by default and no route to the host's Ollama, so its knowledge search would fail there; the SQLite checkpoints and the spent budget live in an `emptyDir`, which survives container restarts but not a new pod.
+- Base images are pinned by tag, not digest; the kind node image is pinned by digest.
 - On 2026-12-17 an old generator test that used `--sink kafka` as an example of an unknown flag ran the new Kafka sink for real and emptied the local ClickHouse dataset. The dataset is deterministic, so it was restored by sending seed 42 through Kafka again (the measurements above); the test now uses an invalid value.
 - The MCP server takes any `client_id`: it is meant for an analyst's own MCP client and still runs as `agent_ro` under the quota. It is not exposed over the network.
 - `agent mcp` reads the same settings as the agent, so LLM settings must be present even though it does not call the LLM.
