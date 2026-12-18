@@ -14,7 +14,8 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 | 5 | Evals from ground truth, recording and replay, CI on a small set, Ollama provider, Claude vs qwen3:8b, Prometheus/Grafana and Langfuse | #4 |
 | 6 | Go services ingest, scoring, case-api, gateway; generator to Kafka; Keycloak realm import; agent worker on case-api with client credentials | #5 |
 | 7 | Analyst UI: React + Vite, Keycloak Auth Code + PKCE, case queue, dossier with evidence data, approve / reject | #6 |
-| 8 | Images, Helm chart, kind cluster by Terraform, GitHub Actions CI | in progress |
+| 8 | Images, Helm chart, kind cluster by Terraform, GitHub Actions CI | #7 |
+| 9 | Final README with diagrams, 5-minute start, demo and measurements; `make app-up`; resume draft | in progress |
 
 ### Phase 3 in detail
 
@@ -80,7 +81,31 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 - [x] The agent worker deployed in kind with a budget of 0 (no API calls): connected to Kafka and case-api, heartbeat 14 s old, Ready, no restarts; scaled back to 0.
 - [x] Checked on 2026-12-18 in kind (v0.33, Kubernetes 1.37): all five services Ready with 0 restarts; gateway on localhost:8080 accepted a Keycloak token (JWKS fetched from the compose Keycloak) and returned cases from case-api in the cluster, which read the compose Postgres; UI on localhost:5173 answered; a malformed payment sent to Kafka was consumed by ingest in the cluster and went to `payments.dlq`; the UI pod could not reach case-api (NetworkPolicy), but could reach the gateway. The kind node used 751 MiB; the namespace's quota showed requests 210m CPU / 272 MiB and limits 2.2 CPU / 1088 MiB.
 
+### Phase 9 in detail
+
+- [x] `make app-up` (`deploy/compose/app.yml`): the four Go services and the UI in Docker next to the compose infra, read-only, no capabilities, memory limits, only their own secrets; gateway on :8080, UI on :5173.
+- [x] Final README: architecture and case-lifecycle diagrams, a 5-minute start with measured times, a demo, the measurements, design notes; resume lines in [resume.md](resume.md).
+
 ## Measurements
+
+### Start (2026-12-18)
+
+| setup | steps | time |
+|---|---|---|
+| fresh GitHub runner (CI integration job, images pulled) | `make up` 75 s, `make migrate` 80 s (builds goose first); building all images in the images job 73 s | about 4 minutes |
+| this laptop, images present, containers stopped | `make up` 29 s, `make migrate` 0 s, `make app-up` 17 s, `make gen GEN_ARGS="--sink kafka"` 2 s | 49 s; 1,229 cases in case-api after it |
+
+### Demo through the whole system (2026-12-18)
+
+Case `5db29b89` (an ATO episode from the eval set), services from `make app-up`, worker on the host (`agent worker --max-investigations 1`, Claude Opus 5.5, effort medium), Ollama with `bge-m3` capped at 7 GB.
+
+| step | result |
+|---|---|
+| analyst asks for an investigation through the gateway → dossier in case-api | 25.6 s |
+| the investigation itself | 3 steps, 6 tool calls, 21.7 s, $0.0722; 1,655 output tokens, 10,469 read from the prompt cache |
+| dossier | `likely_fraud`, scenario `ato`, risk 92, 6 evidence items over 5 tool results |
+| analyst rejects through the gateway → worker | `case.decided` handled within the same poll, the case is in `case_memory` with `reject`, `likely_fraud`, `ato` |
+
 
 ### Eval, claude-opus-5-5 (2026-12-17)
 
@@ -186,8 +211,7 @@ Setup: `claude-opus-5-5`, effort `medium`, automatic prompt caching, default dat
 
 ## Left
 
-- Phase 8: review, PR.
-- Phase 9: final README, demo, resume lines.
+- Phase 9: review, PR.
 
 ## Simplifications
 
