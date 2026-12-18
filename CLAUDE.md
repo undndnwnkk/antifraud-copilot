@@ -53,6 +53,7 @@ make cases-db              # create the case_api role in an existing Postgres vo
 make index-knowledge       # embed agent/knowledge/*.md into pgvector; needs ollama serve and ollama pull bge-m3
 make eval-replay           # replay the recorded agent eval run, no services; live runs: agent eval-run (see agent/README.md)
 make ui-install ui-dev     # analyst UI on :5173 (npm ci, Vite); make ui-lint ui-test ui-build
+make app-up                # all services and the UI in Docker (deploy/compose/app.yml) next to make up; make app-down
 make images                # build every service image (antifraud/<name>:dev); one: make image-gateway, image-agent, image-ui
 make k8s-tools             # pinned kind, kubectl, helm, terraform into .tools/
 make kind-deploy           # images + Terraform cluster + kind load + Secret from .env + helm upgrade --install; make kind-down

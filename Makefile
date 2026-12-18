@@ -55,7 +55,7 @@ endef
 	knowledge-db index-knowledge obs-up obs-down obs-ps eval-replay topics \
 	cases-db migrate-cases migrate-cases-status migrate-cases-down test-integration worker \
 	ui-install ui-dev ui-lint ui-test ui-build k8s-tools images \
-	kind-up kind-load k8s-secrets helm-deploy kind-deploy kind-down helm-lint tf-check
+	kind-up kind-load k8s-secrets helm-deploy kind-deploy kind-down helm-lint tf-check app-up app-down
 
 help: ## Show this help
 	@echo "Usage: make <target>"
@@ -258,6 +258,14 @@ topics: $(ENV_FILE) ## Create the Kafka topics the services use (safe to rerun),
 obs-up: $(ENV_FILE) ## Start Prometheus, Pushgateway, Grafana (:3001) and Langfuse (:3000), memory limits add up to 4 GB
 	$(OBS_COMPOSE) up -d --wait
 
+APP_COMPOSE := docker compose --env-file $(ENV_FILE) -f deploy/compose/app.yml
+
+app-up: $(ENV_FILE) ## Build and start ingest, scoring, case-api, gateway (:8080) and the UI (:5173) in Docker, needs make up migrate
+	$(APP_COMPOSE) up -d --build --wait
+
+app-down: $(ENV_FILE) ## Stop the services started by make app-up
+	$(APP_COMPOSE) down
+
 obs-down: $(ENV_FILE) ## Stop the observability stack, keep its volumes
 	$(OBS_COMPOSE) down
 
@@ -343,7 +351,8 @@ ui-build: ## Build the analyst UI into ui/dist
 eval-replay: ## Replay the recorded agent eval run without any service or API key
 	uv run --directory agent agent eval-replay evals/runs/claude-opus-5-5.json
 
-down: $(ENV_FILE) ## Stop infra, keep data volumes
+down: $(ENV_FILE) ## Stop infra (and make app-up services), keep data volumes
+	$(APP_COMPOSE) down
 	$(COMPOSE) down
 
 ps: $(ENV_FILE) ## Show infra containers and their health
@@ -355,7 +364,8 @@ logs: $(ENV_FILE) ## Follow infra logs, e.g. make logs or make logs S=kafka
 smoke: $(ENV_FILE) ## Smoke-test running infra and gateway (run after make up)
 	ENV_FILE=$(ENV_FILE) COMPOSE_FILE=$(COMPOSE_FILE) GO=$(GO) ./scripts/smoke.sh
 
-clean: $(ENV_FILE) ## Stop infra and DELETE its data volumes
+clean: $(ENV_FILE) ## Stop infra (and make app-up services) and DELETE its data volumes
+	$(APP_COMPOSE) down
 	$(COMPOSE) down -v
 
 clean-bin: ## Remove build artifacts
