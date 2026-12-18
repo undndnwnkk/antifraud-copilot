@@ -1,6 +1,20 @@
 # antifraud-copilot
 
-A fintech antifraud system with an AI investigator. Synthetic payments stream through Kafka into Go services that score them in real time. When a payment raises an alert, a Python agent investigates the case: it runs SQL against the transaction history, checks the customer profile, searches fraud policies (RAG) and similar past cases, then writes a dossier. **The decision is always made by a human analyst** (approve / reject); the agent only advises.
+A fintech antifraud system with an AI investigator. Synthetic card payments stream through Kafka into Go
+services that store and score them in real time. An alert becomes a case; on an analyst's request a Python agent
+built on LangGraph and Claude investigates it. The agent runs read-only SQL over the client's history, searches
+fraud policies (RAG) and similar decided cases, and writes a dossier in which every claim points at the data
+behind it. **The decision is always made by a human analyst** (approve / reject); the agent and the rules only
+suggest.
+
+**Results, measured on a laptop** (details in [Measurements](#measurements)):
+
+- **Agent accuracy:** Claude investigates a case in a median of 18.4 s for about $0.08. On 12 cases labelled from
+  ground truth: strict accuracy 0.92, every fraud case flagged, evidence recall 1.00. The same tools with a local
+  `qwen3:8b` got 0.25.
+- **Streaming scoring:** reproduces the reference detector exactly, 1,229 of 1,229 alerts on 63,793 payments, at
+  about 31,000 payments/s. Ingest replays the whole topic with 0 duplicates.
+- **End to end:** an analyst presses "investigate" and the dossier is in the UI 25.6 s later (Claude, $0.072).
 
 ## Architecture
 
@@ -26,102 +40,219 @@ flowchart LR
     keycloak -.->|JWKS| caseapi
 ```
 
-Contracts: [api/case-api.openapi.yaml](api/case-api.openapi.yaml) (REST) and [api/events.md](api/events.md) (Kafka topics).
+A case from alert to decision:
 
-**Stack:** Go · Kafka (KRaft) · ClickHouse · Redis · PostgreSQL · Keycloak · Python · LangGraph · Claude · React · Langfuse · Grafana · Docker · Kubernetes (kind, Helm) · Terraform · GitHub Actions
-
-## Quick start
-
-Requires Docker with Compose v2, Go 1.26+, `make`, about 6 GB of free RAM.
-
-```bash
-git clone https://github.com/undndnwnkk/antifraud-copilot.git
-cd antifraud-copilot
-cp .env.example .env && make up && make smoke
+```mermaid
+sequenceDiagram
+    participant S as scoring
+    participant C as case-api
+    participant K as Kafka case-events
+    participant A as agent worker
+    participant U as analyst (UI)
+    S->>C: alert (Kafka alerts)
+    C->>K: case.created (outbox)
+    U->>C: POST /cases/{id}/investigate
+    C->>K: case.investigation_requested
+    K->>A: request
+    A->>A: tool loop: SQL as agent_ro, policy search, similar cases
+    A->>C: PUT dossier (client credentials, role agent)
+    U->>C: POST decision: approve or reject (role analyst only)
+    C->>K: case.decided
+    K->>A: decision
+    A->>A: add the decided case to case memory
 ```
 
-`make up` waits until every container is healthy; `make smoke` checks each one end to end and prints ✓/✗. Other targets: `make help`.
+Contracts: [api/case-api.openapi.yaml](api/case-api.openapi.yaml) (REST) and [api/events.md](api/events.md)
+(Kafka topics, keys, payloads).
 
-Create the ClickHouse schema with `make migrate` (goose; safe to rerun, `make migrate-status` shows what is applied), then fill it with synthetic payments (requires [uv](https://docs.astral.sh/uv/)): `make gen`. It prints a report and is safe to rerun: the tables are emptied before each write. See [generator/README.md](generator/README.md) for flags.
+**Stack:** Go · Kafka (KRaft, franz-go) · ClickHouse · Redis · PostgreSQL + pgvector · Keycloak · Python ·
+LangGraph · Claude · Ollama · React + Vite · Prometheus · Grafana · Langfuse · Docker · Kubernetes (kind, Helm) ·
+Terraform · GitHub Actions
 
-Changed DB credentials in `.env` after the first `make up`? Run `make clean && make up && make migrate` (deletes volumes): the Postgres init scripts run only on an empty volume. Volume from before the knowledge base (phase 4)? Postgres moved from the Alpine image (musl) to the pgvector image (glibc), which sorts text differently, so either start clean (`make clean && make up && make migrate && make gen`, deletes volumes) or keep the volume and run `make up knowledge-db migrate`, then `REINDEX DATABASE` in `cases` and `keycloak` (`docker exec postgres psql -U antifraud -d keycloak -c 'REINDEX DATABASE keycloak'`).
+## Start in 5 minutes
 
-Volume from before phase 6? Run `make up cases-db migrate`: it adds the `case_api` role and the cases schema; Keycloak imports realm `antifraud` on its next start.
-
-The agent's knowledge base needs a local [Ollama](https://ollama.com) with the embedding model: `ollama serve`, `ollama pull bge-m3`, then `make index-knowledge`.
-
-## Kubernetes (kind)
-
-The services run in a local kind cluster; the infra stays in Docker Compose and the cluster joins its network,
-so pods reach `kafka`, `clickhouse`, `postgres`, `redis` and `keycloak` by name.
+Requires Docker with Compose v2, Go 1.26+, [uv](https://docs.astral.sh/uv/), `make` and about 7 GB of free RAM.
 
 ```bash
-make up migrate        # infra first
-make k8s-tools         # pinned kind, kubectl, helm, terraform into .tools/ (SHA-256 pinned in the Makefile)
-make kind-deploy       # build images, Terraform: cluster + namespace, load images, Secret from .env, helm upgrade --install
-make kind-down         # delete the cluster
+git clone https://github.com/undndnwnkk/antifraud-copilot.git && cd antifraud-copilot
+cp .env.example .env               # development defaults; put ANTHROPIC_API_KEY here for the agent
+make up migrate                    # Kafka, ClickHouse, Redis, Postgres, Keycloak; schemas; Kafka topics
+make app-up                        # ingest, scoring, case-api, gateway (:8080) and the analyst UI (:5173)
+make gen GEN_ARGS="--sink kafka"   # 63,793 payments → Kafka → ClickHouse; 1,229 alerts → 1,229 cases
 ```
 
-kind maps the gateway to http://localhost:8080 and the UI to http://localhost:5173, the same URLs as local
-development (stop locally running services first). The agent worker is deployed with 0 replicas, since every
-investigation costs LLM tokens: `make helm-deploy HELM_ARGS="--set services.agent.replicas=1"`.
+Open http://localhost:5173 and sign in as `analyst` (password `analyst`, from `.env`); `auditor` can only read.
+`make smoke` checks every piece of infra and the gateway's JWT handling.
 
-## Ports
+**How long it takes.** On a fresh GitHub runner, pulling the infra and waiting for it takes 75 s, the migrations
+80 s (goose is built first) and building all images 73 s: about 4 minutes. On a machine that already has the
+images, the same steps take 49 s.
 
-| Service           | Host port       | Notes                                         |
-|-------------------|-----------------|-----------------------------------------------|
-| Kafka             | 9092            | from containers: `kafka:29092`                |
-| ClickHouse        | 8123 / 9000     | HTTP / native, users `default`, `agent_ro`    |
-| Redis             | 6379            | password auth                                 |
-| Postgres          | 5433            | DBs `cases`, `keycloak`, `knowledge` (pgvector) |
-| Keycloak          | 8180            | admin console: http://localhost:8180          |
-| gateway           | 8080            | Go services: `make run-<name>`, `GET /healthz` |
-| ingest            | 8081            |                                               |
-| scoring           | 8082            |                                               |
-| case-api          | 8083            |                                               |
-| analyst UI        | 5173            | `make ui-dev` (Vite)                          |
+**For the agent** you also need:
 
-All infra ports are bound to `127.0.0.1` and configurable in `.env`.
+- an Anthropic API key in `.env`;
+- a local [Ollama](https://ollama.com) with the embedding model: `ollama pull bge-m3`, then `make index-knowledge`.
 
-## Run the pipeline
+Then `make worker` takes investigation requests. Each one costs about $0.08, and a run stops after
+`AGENT_WORKER_MAX_INVESTIGATIONS` (default 10).
 
-After `make up migrate` (and `ollama serve` with `bge-m3` plus `make index-knowledge` for the agent's RAG):
+## Demo
 
-```bash
-make run-ingest        # each in its own terminal; Go services read .env
-make run-scoring
-make run-case-api
-make run-gateway
-make gen GEN_ARGS="--sink kafka"   # 63,793 payments of seed 42 -> Kafka -> ClickHouse, 1,229 alerts -> cases
-make worker            # agent worker: investigates cases an analyst queued, costs LLM tokens
-make ui-install ui-dev # analyst UI on http://localhost:5173, sign in as analyst (password in .env)
-```
+1. **Pick a case.** In the UI, the *New* tab lists the cases scoring raised. Open case `5db29b89`: an
+   `amount_spike` at 01:01 UTC on 2026-11-25, one of the account takeover episodes in the eval set.
+2. **Ask the agent.** Press *Ask the agent to investigate*. case-api queues the case and writes
+   `case.investigation_requested` to its outbox; the relay publishes it to Kafka.
+3. **The agent investigates.** `make worker` picks the request up. It reads the case from case-api with its own
+   Keycloak token, runs its tools (SQL as `agent_ro`, policy search) and stores the dossier. The page refreshes
+   while the case is queued.
+4. **Read the dossier.** Recorded run on 2026-12-18 (Claude Opus 5.5): `likely_fraud`, scenario `ato`, risk 92,
+   in 3 steps and 6 tool calls, 21.7 s and $0.072; 25.6 s from the click to the dossier. The agent's summary, shortened:
 
-Users of realm `antifraud` (passwords in `.env`): `analyst` decides, `auditor` reads. Tokens for scripts come
-from the dev-only client `antifraud-dev`; the agent signs in as `antifraud-agent` (client credentials):
+   > a device never seen before made 4 approved MCC 6051 (crypto / quasi-cash) purchases within 24 minutes, the
+   > alert payment is about 18 times the client's 30-day average check
+
+   Each claim has a ref (E1…E5). Clicking it opens the query result behind the claim, with the payments it names
+   highlighted.
+5. **Decide.** Type a comment, press *Reject* and confirm. Only the `analyst` role can do this; tokens of the
+   agent are refused even if someone adds `analyst` to them. case-api emits `case.decided`, and the worker adds
+   the decided case to case memory, where future investigations of other clients can find it.
+
+The same steps from a terminal (tokens live 5 minutes):
 
 ```bash
 TOKEN=$(curl -s -d grant_type=password -d client_id=antifraud-dev -d username=analyst -d password=analyst \
   http://localhost:8180/realms/antifraud/protocol/openid-connect/token | jq -r .access_token)
 curl -s -H "Authorization: Bearer $TOKEN" "http://localhost:8080/api/cases?status=new&limit=5"
 curl -s -X POST -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/cases/<id>/investigate
+make worker
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"action":"reject","comment":"client confirmed"}' http://localhost:8080/api/cases/<id>/decision
 ```
 
+## Measurements
+
+All numbers are from real runs; the dates, setups and caveats are in [docs/PROGRESS.md](docs/PROGRESS.md). The
+machine is a laptop with a Ryzen 5 7535HS, 15 GB of RAM and an integrated GPU
+([docs/benchmarks.md](docs/benchmarks.md)).
+
+**AI agent, 12 cases labelled from ground truth** (6 fraud episodes, 6 alerts of clients without fraud):
+
+| metric | Claude Opus 5.5 | qwen3:8b, no thinking (Ollama) |
+|---|---|---|
+| completed with a dossier | 12 of 12 | 5 of 12 |
+| strict accuracy (fraud → likely_fraud, legit → likely_legit) | 0.92 | 0.25 |
+| fraud caught | 1.00 | 0.00 |
+| legit cleared | 0.83 | 0.50 |
+| scenario accuracy | 1.00 | 0.17 |
+| evidence recall (episode payments cited) | 1.00 | 0.06 |
+| median / max seconds per case | 18.4 / 31.5 | 501 / 1237 |
+| cost, 12 cases | $0.98 | — |
+
+The recording is replayed in CI without an API key. The retrieval eval of the policy search gives recall@3 1.00
+and MRR 0.96 on 24 queries (8 of them in Russian); a query takes 209 ms median, including the embedding on CPU.
+
+**Pipeline through Kafka** (seed 42, 63,793 payments, one instance of each service):
+
+| step | result |
+|---|---|
+| ingest | all 63,793 stored, about 11,400 payments/s |
+| ingest, whole topic replayed | 0 inserted, 63,793 recognised as duplicates |
+| scoring | about 31,400 payments/s |
+| scoring vs the generator's offline detector | 1,229 vs 1,229 alerts, 0 missing, 0 extra; a second seeded set: 248 of 248 |
+| case-api | 1,229 alerts → 1,229 cases |
+| agent's SQL tools on ClickHouse | 4–10 ms median per query |
+
+**Deploy:**
+
+- The Go images are 18–28 MB.
+- kind runs the five services in 751 MiB.
+- CI runs Go, Python and UI checks, the Helm chart, Terraform, every image build, and the integration tests with
+  smoke on the compose infra.
+
+## Design notes
+
+- **Exactly-once effect on at-least-once delivery:**
+  - ingest looks up the batch's payment ids before inserting;
+  - scoring stores each payment's result in Redis inside the same Lua script that updates the counters;
+  - case-api creates cases `ON CONFLICT DO NOTHING`, with UUIDv5 alert ids.
+
+  Offsets are committed only after the work. Bad records go to a DLQ with their origin.
+- **Transactional outbox:** every case change and its event are written in one Postgres transaction; a relay
+  publishes the events.
+- **Least privilege:**
+  - the agent reads ClickHouse as `agent_ro` (readonly profile, quota, no access to the ground-truth database);
+  - ingest, case-api and the knowledge base each have their own users;
+  - in Kubernetes every pod has a read-only root filesystem, no capabilities and only its own secrets;
+  - case-api is reachable only from the gateway and the agent.
+- **People decide:**
+  - the agent's dossier is a suggestion, and its schema has no decision field;
+  - the analyst role decides; the agent's token can only read cases and attach dossiers;
+  - the LLM budget is capped per worker run and survives container restarts.
+- **Evidence is checked:** every claim in a dossier must cite the ref of a real tool result. Cited payment ids
+  must appear in that result, and at least one cited result must be the client's own data.
+
+## Run it differently
+
+- **Services on the host** instead of `make app-up`, each in its own terminal: `make run-ingest`,
+  `make run-scoring`, `make run-case-api`, `make run-gateway`, `make ui-dev`.
+- **Kubernetes (kind):** `make k8s-tools` installs pinned kind, kubectl, helm and terraform into `.tools/`.
+  `make kind-deploy` then:
+  1. builds the images;
+  2. creates the cluster and namespace with Terraform (joined to the compose network);
+  3. loads the images and creates the Secret from `.env`;
+  4. installs the Helm chart.
+
+  The gateway and the UI get the same localhost ports. The agent has 0 replicas by default:
+  `make helm-deploy HELM_ARGS="--set services.agent.replicas=1"`. `make kind-down` deletes the cluster.
+- **Observability:** `make obs-up` starts Prometheus, Pushgateway, Grafana (:3001, an agent dashboard) and a
+  self-hosted Langfuse (:3000) for traces of each investigation (see [agent/README.md](agent/README.md)).
+- **Evals:** `make eval-replay` replays the recorded run without services. Live runs: `agent eval-run`.
+
+## Ports
+
+| Service           | Host port   | Notes                                           |
+|-------------------|-------------|-------------------------------------------------|
+| analyst UI        | 5173        | `make app-up` (nginx) or `make ui-dev` (Vite)   |
+| gateway           | 8080        | `/api/*` for the UI, JWT checked                |
+| ingest / scoring  | 8081 / 8082 | `/healthz` (when run on the host)               |
+| case-api          | 8083        | REST, JWT checked                               |
+| Kafka             | 9092        | from containers: `kafka:29092`                  |
+| ClickHouse        | 8123 / 9000 | HTTP / native                                   |
+| Redis             | 6379        | password auth                                   |
+| Postgres          | 5433        | DBs `cases`, `keycloak`, `knowledge` (pgvector) |
+| Keycloak          | 8180        | realm `antifraud`, admin console                |
+| Grafana / Langfuse | 3001 / 3000 | `make obs-up`                                 |
+
+All ports are bound to `127.0.0.1` and configurable in `.env`.
+
+## Repository
+
+| path | what |
+|---|---|
+| `cmd/`, `internal/` | Go services (ingest, scoring, case-api, gateway) and shared packages |
+| `agent/` | the AI agent: tools, tool loop, LangGraph review, RAG, evals, worker ([README](agent/README.md)) |
+| `generator/` | synthetic payments with fraud scenarios and ground truth ([README](generator/README.md)) |
+| `ui/` | analyst UI (React, Vite, oidc-client-ts) |
+| `migrations/` | goose migrations for ClickHouse, the knowledge base and cases |
+| `deploy/` | compose, ClickHouse users, Keycloak realm, Dockerfiles, Helm chart, Terraform |
+| `api/` | REST and event contracts |
+| `docs/` | progress and measurements, benchmarks |
+
+Upgrading an older local setup: if the volumes are from before phase 6, run `make up cases-db migrate`. After
+changing database credentials in `.env`, run `make clean && make up && make migrate`; this deletes the volumes.
+Commands: `make help`. Conventions for contributors and AI assistants: [CLAUDE.md](CLAUDE.md).
+
 ## Status
 
-- ✅ 0.1 Repo skeleton: Go services with `/healthz`, Makefile, golangci-lint
-- ✅ 0.2 Local infra: Kafka, ClickHouse, Redis, Postgres, Keycloak in Docker Compose
-- ✅ 0.3 Smoke test: `make smoke`
-- ✅ 0.4 README and [CLAUDE.md](CLAUDE.md)
-- ✅ 1 Synthetic payments generator with fraud scenarios and ground truth ([generator/](generator/README.md))
-- ✅ 2 ClickHouse schema, `client_daily`, read-only `agent_ro`, agent query catalog ([benchmarks](docs/benchmarks.md))
-- ✅ 3 AI agent: typed tools, tool loop with streaming, dossier with checked evidence, LangGraph review that waits for the analyst, MCP server ([agent/](agent/README.md))
-- ✅ 4 RAG: fraud policies and typologies in pgvector, `bge-m3` embeddings via Ollama, `search_policies`, `search_similar_cases` ([agent/](agent/README.md#knowledge-base-rag))
-- ✅ 5 Evals from ground truth with recording and replay in CI, Claude vs a local model, Prometheus, Grafana and Langfuse
-- ✅ 6 Go services: ingest (idempotent, DLQ), scoring (Redis), case-api (Postgres, outbox), gateway (Keycloak JWT); generator to Kafka, agent worker on case-api
-- ✅ 7 Analyst UI ([ui/](ui/)): React + Vite, Keycloak sign-in with Auth Code + PKCE, case queue, the agent's dossier with the data behind each claim, approve / reject for analysts, read-only for auditors
-- ✅ 8 DevOps: images per service (non-root, health checks), Helm chart with limits and network policies, kind cluster by Terraform, GitHub Actions CI
+- ✅ 0 Repo skeleton, compose infra, smoke test
+- ✅ 1 Synthetic payments generator with fraud scenarios and ground truth
+- ✅ 2 ClickHouse schema, `client_daily`, read-only `agent_ro`, agent query catalog
+- ✅ 3 AI agent: typed tools, tool loop with streaming, checked dossier, LangGraph review, MCP server
+- ✅ 4 RAG: policies and typologies in pgvector, `bge-m3`, policy and similar-case search
+- ✅ 5 Evals from ground truth with recording and replay in CI, Claude vs a local model, observability
+- ✅ 6 Go services, Kafka pipeline, outbox, Keycloak, agent worker on case-api
+- ✅ 7 Analyst UI with Keycloak PKCE
+- ✅ 8 Images, Helm, kind via Terraform, GitHub Actions
+- ✅ 9 This README, demo, measurements
 
-Progress, measurements and what is left: [docs/PROGRESS.md](docs/PROGRESS.md).
+What was simplified and what is left: [docs/PROGRESS.md](docs/PROGRESS.md).
