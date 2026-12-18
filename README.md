@@ -14,7 +14,8 @@ suggest.
   `qwen3:8b` got 0.25.
 - **Streaming scoring:** reproduces the reference detector exactly, 1,229 of 1,229 alerts on 63,793 payments, at
   about 31,000 payments/s. Ingest replays the whole topic with 0 duplicates.
-- **End to end:** an analyst presses "investigate" and the dossier is in the UI 25.6 s later (Claude, $0.072).
+- **End to end:** an analyst presses "investigate" and the dossier is in case-api 25.6 s later (Claude,
+  $0.072); the UI shows it on its next refresh.
 
 ## Architecture
 
@@ -71,7 +72,8 @@ Terraform · GitHub Actions
 
 ## Start in 5 minutes
 
-Requires Docker with Compose v2, Go 1.26+, [uv](https://docs.astral.sh/uv/), `make` and about 7 GB of free RAM.
+Requires Docker with Compose v2, Go 1.26+, [uv](https://docs.astral.sh/uv/), `make` and about 7 GB of free RAM
+(the agent's local Ollama with `bge-m3` needs about 2 GB more; the terminal demo below also uses `jq`).
 
 ```bash
 git clone https://github.com/undndnwnkk/antifraud-copilot.git && cd antifraud-copilot
@@ -84,9 +86,11 @@ make gen GEN_ARGS="--sink kafka"   # 63,793 payments → Kafka → ClickHouse; 1
 Open http://localhost:5173 and sign in as `analyst` (password `analyst`, from `.env`); `auditor` can only read.
 `make smoke` checks every piece of infra and the gateway's JWT handling.
 
-**How long it takes.** On a fresh GitHub runner, pulling the infra and waiting for it takes 75 s, the migrations
-80 s (goose is built first) and building all images 73 s: about 4 minutes. On a machine that already has the
-images, the same steps take 49 s.
+**How long it takes.** These are steps measured in one CI run on a fresh GitHub runner, summed, not one timed
+start: pulling and starting the infra took 68 s, the migrations 37 s (goose is built first), and building every
+service image 73 s in a parallel job. That is about 3 minutes, plus installing the generator's dependencies,
+which was not measured. On this laptop with the images present, `make up`, `migrate`, `app-up` and `gen` took
+29 s, 0 s, 17 s and 2 s.
 
 **For the agent** you also need:
 
@@ -148,42 +152,43 @@ machine is a laptop with a Ryzen 5 7535HS, 15 GB of RAM and an integrated GPU
 | median / max seconds per case | 18.4 / 31.5 | 501 / 1237 |
 | cost, 12 cases | $0.98 | — |
 
-The recording is replayed in CI without an API key. The retrieval eval of the policy search gives recall@3 1.00
+The recording is replayed in CI without an API key. The agent's six SQL tools take 4–10 ms median per query on a
+merged table of 1,011,939 payments, 5–27 ms right after loading ([benchmarks](docs/benchmarks.md)). The retrieval eval of the policy search gives recall@3 1.00
 and MRR 0.96 on 24 queries (8 of them in Russian); a query takes 209 ms median, including the embedding on CPU.
 
 **Pipeline through Kafka** (seed 42, 63,793 payments, one instance of each service):
 
 | step | result |
 |---|---|
-| ingest | all 63,793 stored, about 11,400 payments/s |
+| ingest | all 63,793 stored, about 11,400 payments/s after the first batch |
 | ingest, whole topic replayed | 0 inserted, 63,793 recognised as duplicates |
-| scoring | about 31,400 payments/s |
+| scoring | about 31,400 payments/s after the first batch |
 | scoring vs the generator's offline detector | 1,229 vs 1,229 alerts, 0 missing, 0 extra; a second seeded set: 248 of 248 |
 | case-api | 1,229 alerts → 1,229 cases |
-| agent's SQL tools on ClickHouse | 4–10 ms median per query |
 
 **Deploy:**
 
 - The Go images are 18–28 MB.
-- kind runs the five services in 751 MiB.
+- The kind node with the five services, control plane included, used 751 MiB.
 - CI runs Go, Python and UI checks, the Helm chart, Terraform, every image build, and the integration tests with
   smoke on the compose infra.
 
 ## Design notes
 
-- **Exactly-once effect on at-least-once delivery:**
+- **Idempotent consumers on at-least-once delivery:**
   - ingest looks up the batch's payment ids before inserting;
   - scoring stores each payment's result in Redis inside the same Lua script that updates the counters;
   - case-api creates cases `ON CONFLICT DO NOTHING`, with UUIDv5 alert ids.
 
-  Offsets are committed only after the work. Bad records go to a DLQ with their origin.
+  Offsets are committed only after the work, so a redelivery adds no duplicates. Bad records go to a DLQ with
+  their origin. A payment that Redis cannot score is logged and skipped, so its alert is lost.
 - **Transactional outbox:** every case change and its event are written in one Postgres transaction; a relay
   publishes the events.
 - **Least privilege:**
   - the agent reads ClickHouse as `agent_ro` (readonly profile, quota, no access to the ground-truth database);
   - ingest, case-api and the knowledge base each have their own users;
   - in Kubernetes every pod has a read-only root filesystem, no capabilities and only its own secrets;
-  - case-api is reachable only from the gateway and the agent.
+  - in Kubernetes, a NetworkPolicy lets only the gateway and the agent reach case-api.
 - **People decide:**
   - the agent's dossier is a suggestion, and its schema has no decision field;
   - the analyst role decides; the agent's token can only read cases and attach dossiers;
@@ -223,7 +228,8 @@ and MRR 0.96 on 24 queries (8 of them in Russian); a query takes 209 ms median, 
 | Keycloak          | 8180        | realm `antifraud`, admin console                |
 | Grafana / Langfuse | 3001 / 3000 | `make obs-up`                                 |
 
-All ports are bound to `127.0.0.1` and configurable in `.env`.
+All ports are bound to `127.0.0.1` and configurable in `.env` (`make app-up` uses `GATEWAY_PORT`, `CASE_API_PORT`
+and `UI_PORT`; the UI image is built for the gateway and Keycloak URLs in `VITE_*`).
 
 ## Repository
 

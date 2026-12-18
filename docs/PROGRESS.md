@@ -15,7 +15,7 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 | 6 | Go services ingest, scoring, case-api, gateway; generator to Kafka; Keycloak realm import; agent worker on case-api with client credentials | #5 |
 | 7 | Analyst UI: React + Vite, Keycloak Auth Code + PKCE, case queue, dossier with evidence data, approve / reject | #6 |
 | 8 | Images, Helm chart, kind cluster by Terraform, GitHub Actions CI | #7 |
-| 9 | Final README with diagrams, 5-minute start, demo and measurements; `make app-up`; resume draft | in progress |
+| 9 | Final README with diagrams, 5-minute start, demo and measurements; `make app-up`; resume draft | #8 |
 
 ### Phase 3 in detail
 
@@ -92,8 +92,8 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 
 | setup | steps | time |
 |---|---|---|
-| fresh GitHub runner (CI integration job, images pulled) | `make up` 75 s, `make migrate` 80 s (builds goose first); building all images in the images job 73 s | about 4 minutes |
-| this laptop, images present, containers stopped | `make up` 29 s, `make migrate` 0 s, `make app-up` 17 s, `make gen GEN_ARGS="--sink kafka"` 2 s | 49 s; 1,229 cases in case-api after it |
+| fresh GitHub runner, one CI run on main (integration job; images job in parallel) | `make up` 68 s, `make migrate` 37 s (builds goose first); building all images 73 s | about 3 minutes summed; generator dependencies not measured |
+| this laptop, images present, containers stopped | `make up` 29 s, `make migrate` 0 s, `make app-up` 17 s, `make gen GEN_ARGS="--sink kafka"` 2 s | 49 s wall time (steps round to 48 s); 1,229 cases in case-api after it |
 
 ### Demo through the whole system (2026-12-18)
 
@@ -211,7 +211,7 @@ Setup: `claude-opus-5-5`, effort `medium`, automatic prompt caching, default dat
 
 ## Left
 
-- Phase 9: review, PR.
+- Nothing planned; open items are the simplifications below.
 
 ## Simplifications
 
