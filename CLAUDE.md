@@ -24,7 +24,7 @@ Brief for AI assistants working in this repo. What the project is, architecture,
 - `migrations/knowledge/` — goose SQL migrations for the agent's pgvector `knowledge` database (`make migrate-knowledge*`).
 - `migrations/cases/` — goose SQL migrations for case-api's Postgres `cases` database (`make migrate-cases*`).
 - `agent/knowledge/` — Markdown policies and fraud typologies the agent searches (RAG); `agent/evals/` — labelled eval sets.
-- `scripts/` — dev scripts (`smoke.sh`).
+- `scripts/` — dev scripts (`smoke.sh`, `deploy_test.sh`).
 - `docs/` — design notes.
 - `bin/`, `.tools/` — build output and pinned tools, gitignored.
 
