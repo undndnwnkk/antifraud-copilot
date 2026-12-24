@@ -76,6 +76,8 @@ jobs:
           persist-credentials: false
       - name: Helm chart
         run: make helm-lint
+      - name: Deploy targets
+        run: make deploy-test
       - name: Terraform
         run: make tf-check
 

@@ -55,7 +55,7 @@ endef
 	knowledge-db index-knowledge obs-up obs-down obs-ps eval-replay topics \
 	cases-db migrate-cases migrate-cases-status migrate-cases-down test-integration worker \
 	ui-install ui-dev ui-lint ui-test ui-build k8s-tools images \
-	kind-up kind-load k8s-secrets helm-deploy kind-deploy kind-down helm-lint tf-check app-up app-down
+	kind-up kind-load k8s-secrets helm-deploy kind-deploy kind-down helm-lint deploy-test tf-check app-up app-down
 
 help: ## Show this help
 	@echo "Usage: make <target>"
@@ -248,11 +248,12 @@ up: $(ENV_FILE) ## Start infra (kafka, clickhouse, redis, postgres, keycloak), w
 KAFKA_TOPICS ?= payments:6 payments.dlq:1 alerts:3 alerts.dlq:1 case-events:3
 
 topics: $(ENV_FILE) ## Create the Kafka topics the services use (safe to rerun), needs make up
-	@for spec in $(KAFKA_TOPICS); do \
+	@set -e; for spec in $(KAFKA_TOPICS); do \
 		name="$${spec%:*}"; partitions="$${spec#*:}"; \
 		$(COMPOSE) exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:29092 \
 			--create --if-not-exists --topic "$$name" --partitions "$$partitions" --replication-factor 1 \
-			>/dev/null && echo "topic $$name: $$partitions partitions"; \
+			>/dev/null; \
+		echo "topic $$name: $$partitions partitions"; \
 	done
 
 obs-up: $(ENV_FILE) ## Start Prometheus, Pushgateway, Grafana (:3001) and Langfuse (:3000), memory limits add up to 4 GB
@@ -305,7 +306,7 @@ kind-up: $(TERRAFORM) ## Create the kind cluster and namespace with Terraform, j
 	$(TERRAFORM) -chdir=$(TF_DIR) apply -input=false -auto-approve -var cluster_name=$(KIND_CLUSTER) -var namespace=$(K8S_NAMESPACE)
 
 kind-load: $(KIND) ## Load the service images into the kind cluster
-	@for image in $(IMAGES); do $(KIND) load docker-image --name $(KIND_CLUSTER) $$image:$(IMAGE_TAG); done
+	@set -e; for image in $(IMAGES); do $(KIND) load docker-image --name $(KIND_CLUSTER) $$image:$(IMAGE_TAG); done
 
 k8s-secrets: $(ENV_FILE) $(KUBECTL) ## Create the services' Secret in the cluster from .env (only the keys they use)
 	@set -a && . "$(abspath $(ENV_FILE))" && set +a && \
@@ -315,12 +316,18 @@ k8s-secrets: $(ENV_FILE) $(KUBECTL) ## Create the services' Secret in the cluste
 
 helm-deploy: $(HELM) ## Install or upgrade the chart in the kind cluster; extra flags: HELM_ARGS="--set services.agent.replicas=1"
 	$(HELM) upgrade --install $(HELM_RELEASE) $(HELM_CHART) --kube-context kind-$(KIND_CLUSTER) -n $(K8S_NAMESPACE) \
-		--set image.tag=$(IMAGE_TAG) --set-string rollout="$$(date +%s)" --wait --timeout 5m $(HELM_ARGS)
+		--set image.tag=$(IMAGE_TAG) --set-string rollout="$$(date +%s)" --wait --timeout 8m $(HELM_ARGS)
 
-kind-deploy: images kind-up kind-load k8s-secrets helm-deploy ## Everything: build images, create the cluster, load, secret, deploy
+KIND_DEPLOY_STEPS := images kind-up kind-load k8s-secrets helm-deploy
+
+kind-deploy: ## Everything: build images, create the cluster, load, secret, deploy
+	@set -e; for step in $(KIND_DEPLOY_STEPS); do $(MAKE) --no-print-directory $$step; done
 
 kind-down: $(TERRAFORM) ## Delete the kind cluster
 	$(TERRAFORM) -chdir=$(TF_DIR) destroy -input=false -auto-approve -var cluster_name=$(KIND_CLUSTER) -var namespace=$(K8S_NAMESPACE)
+
+deploy-test: $(HELM) ## Test the deploy targets with stub tools, and the worker's shutdown time in the chart
+	HELM=$(HELM) scripts/deploy_test.sh
 
 helm-lint: $(HELM) ## Lint and render the Helm chart
 	$(HELM) lint $(HELM_CHART)
