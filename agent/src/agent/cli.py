@@ -176,6 +176,11 @@ def cmd_investigate(app: App, args: argparse.Namespace, out: TextIO) -> int:
         out.write(f"case {case.case_id} is already decided; see: agent show {case.case_id}\n")
         return EXIT_OK
     review = pending_review(app, case.case_id)
+    if review is None and isinstance(app.store, ApiCaseStore):
+        status = app.store.detail(case.case_id).status
+        if status != "queued":
+            out.write(f"case {case.case_id} is {status}: an analyst has to ask for it first\n")
+            return EXIT_ERROR
     if review is None:
         write_stream(
             app.graph.stream(

@@ -18,9 +18,12 @@ const ACTION_TEXT: Record<Action, string> = {
 
 export function DecisionPanel({ api, detail, canDecide, onChange }: Props) {
   const [comment, setComment] = useState("");
-  const [pending, setPending] = useState<Action | null>(null);
+  const [asked, setAsked] = useState<{ action: Action; version: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const pending = asked?.version === detail.updated_at ? asked.action : null;
+  const ask = (action: Action) => setAsked({ action, version: detail.updated_at });
 
   if (detail.decision_details) {
     const d = detail.decision_details;
@@ -49,10 +52,14 @@ export function DecisionPanel({ api, detail, canDecide, onChange }: Props) {
     setError(null);
     try {
       await work();
-      setPending(null);
+      setAsked(null);
       onChange();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : String(err));
+      if (err instanceof ApiError && err.status === 409) {
+        setAsked(null);
+        onChange();
+      }
     } finally {
       setBusy(false);
     }
@@ -72,10 +79,10 @@ export function DecisionPanel({ api, detail, canDecide, onChange }: Props) {
       />
       {pending === null ? (
         <div className="actions">
-          <button className="approve" disabled={busy} onClick={() => setPending("approve")}>
+          <button className="approve" disabled={busy} onClick={() => ask("approve")}>
             Approve
           </button>
-          <button className="reject" disabled={busy} onClick={() => setPending("reject")}>
+          <button className="reject" disabled={busy} onClick={() => ask("reject")}>
             Reject
           </button>
         </div>
@@ -87,11 +94,11 @@ export function DecisionPanel({ api, detail, canDecide, onChange }: Props) {
               className={pending}
               autoFocus
               disabled={busy}
-              onClick={() => void run(() => api.decide(detail.id, pending, comment.trim()))}
+              onClick={() => void run(() => api.decide(detail.id, pending, comment.trim(), detail.updated_at))}
             >
               Confirm
             </button>
-            <button className="secondary" disabled={busy} onClick={() => setPending(null)}>
+            <button className="secondary" disabled={busy} onClick={() => setAsked(null)}>
               Cancel
             </button>
           </div>
