@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -111,8 +112,11 @@ func (d DecisionInput) Validate() error {
 	if d.Action != "approve" && d.Action != "reject" {
 		return fmt.Errorf("%w: action must be approve (the payment is legitimate) or reject (fraud), got %q", ErrInvalid, d.Action)
 	}
-	if len(d.Comment) > 1000 {
+	if utf8.RuneCountInString(d.Comment) > 1000 {
 		return fmt.Errorf("%w: comment is longer than 1000 characters", ErrInvalid)
+	}
+	if strings.ContainsRune(d.Comment, 0) {
+		return fmt.Errorf("%w: comment contains a NUL character", ErrInvalid)
 	}
 	return nil
 }
