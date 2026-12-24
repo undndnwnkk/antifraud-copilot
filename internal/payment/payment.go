@@ -17,6 +17,9 @@ const MaxAmountKopecks = 10_000_000_000_000
 var (
 	ErrInvalid = errors.New("invalid payment")
 
+	minTS = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	maxTS = time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
+
 	operations = map[string]bool{"purchase": true, "transfer_in": true, "transfer_out": true, "cash_withdrawal": true}
 	statuses   = map[string]bool{"approved": true, "declined": true}
 	currency   = regexp.MustCompile(`^[A-Z]{3}$`)
@@ -72,6 +75,8 @@ func (p Payment) validate() error {
 		return errors.New("merchant_id is missing")
 	case p.TS.IsZero():
 		return errors.New("ts is missing")
+	case p.TS.Before(minTS) || !p.TS.Before(maxTS):
+		return fmt.Errorf("ts must be from %s to %s, got %s", minTS.Format(time.DateOnly), maxTS.Format(time.DateOnly), p.TS.Format(time.RFC3339))
 	case !operations[p.Operation]:
 		return fmt.Errorf("unknown operation %q", p.Operation)
 	case !statuses[p.Status]:

@@ -1,13 +1,16 @@
 package kafka
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"time"
 
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/undndnwnkk/antifraud-copilot/internal/platform/envconfig"
@@ -24,8 +27,12 @@ const (
 	HeaderTopic     = "dlq-topic"
 	HeaderPartition = "dlq-partition"
 	HeaderOffset    = "dlq-offset"
+	HeaderValueSize = "dlq-value-size"
 
-	commitTimeout = 10 * time.Second
+	commitTimeout  = 10 * time.Second
+	maxReasonBytes = 1 << 10
+	maxKeyBytes    = 1 << 10
+	maxValueBytes  = 64 << 10
 )
 
 type Config struct {
@@ -114,21 +121,29 @@ func NewDLQ(producer *kgo.Client, topic string) DLQ {
 }
 
 func (d DLQ) Send(ctx context.Context, rec *kgo.Record, reason error) error {
-	dead := &kgo.Record{
-		Topic: d.topic,
-		Key:   rec.Key,
-		Value: rec.Value,
-		Headers: append(append([]kgo.RecordHeader(nil), rec.Headers...),
-			kgo.RecordHeader{Key: HeaderError, Value: []byte(reason.Error())},
-			kgo.RecordHeader{Key: HeaderTopic, Value: []byte(rec.Topic)},
-			kgo.RecordHeader{Key: HeaderPartition, Value: []byte(strconv.Itoa(int(rec.Partition)))},
-			kgo.RecordHeader{Key: HeaderOffset, Value: []byte(strconv.FormatInt(rec.Offset, 10))},
-		),
+	origin := []kgo.RecordHeader{
+		{Key: HeaderError, Value: bytes.ToValidUTF8(clip([]byte(reason.Error()), maxReasonBytes), nil)},
+		{Key: HeaderTopic, Value: []byte(rec.Topic)},
+		{Key: HeaderPartition, Value: []byte(strconv.Itoa(int(rec.Partition)))},
+		{Key: HeaderOffset, Value: []byte(strconv.FormatInt(rec.Offset, 10))},
 	}
-	if err := d.producer.ProduceSync(ctx, dead).FirstErr(); err != nil {
+	err := d.producer.ProduceSync(ctx, &kgo.Record{
+		Topic: d.topic, Key: rec.Key, Value: rec.Value, Headers: slices.Concat(rec.Headers, origin),
+	}).FirstErr()
+	if errors.Is(err, kerr.MessageTooLarge) {
+		size := kgo.RecordHeader{Key: HeaderValueSize, Value: []byte(strconv.Itoa(len(rec.Value)))}
+		err = d.producer.ProduceSync(ctx, &kgo.Record{
+			Topic: d.topic, Key: clip(rec.Key, maxKeyBytes), Value: clip(rec.Value, maxValueBytes), Headers: append(origin, size),
+		}).FirstErr()
+	}
+	if err != nil {
 		return fmt.Errorf("send record %s/%d/%d to %s: %w", rec.Topic, rec.Partition, rec.Offset, d.topic, err)
 	}
 	return nil
+}
+
+func clip(b []byte, limit int) []byte {
+	return b[:min(len(b), limit)]
 }
 
 func Header(rec *kgo.Record, key string) string {

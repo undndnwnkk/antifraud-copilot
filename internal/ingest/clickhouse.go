@@ -3,6 +3,8 @@ package ingest
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -117,9 +119,20 @@ func later(a, b time.Time) time.Time {
 }
 
 func (c *ClickHouse) Insert(ctx context.Context, payments []payment.Payment) error {
-	if len(payments) == 0 {
-		return nil
+	byMonth := make(map[string][]payment.Payment)
+	for _, p := range payments {
+		month := p.TS.UTC().Format("2006-01")
+		byMonth[month] = append(byMonth[month], p)
 	}
+	for _, month := range slices.Sorted(maps.Keys(byMonth)) {
+		if err := c.insertPartition(ctx, byMonth[month]); err != nil {
+			return fmt.Errorf("month %s: %w", month, err)
+		}
+	}
+	return nil
+}
+
+func (c *ClickHouse) insertPartition(ctx context.Context, payments []payment.Payment) error {
 	batch, err := c.conn.PrepareBatch(ctx, insertPayments)
 	if err != nil {
 		return fmt.Errorf("prepare insert: %w", err)

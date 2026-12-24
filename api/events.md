@@ -39,7 +39,11 @@ Ingest, scoring and case-api are idempotent: every topic is delivered at least o
 `device_id` and `counterparty_id` may be null. `client_timezone` (IANA) comes from the client profile; scoring
 needs it for the night rule. A record whose key is not its `client_id`, or that fails validation
 (`internal/payment`), goes to `payments.dlq` unchanged, with headers `dlq-error`, `dlq-topic`, `dlq-partition`,
-`dlq-offset`.
+`dlq-offset`. The reason in `dlq-error` is cut to 1 KiB. A record too large to be copied with these headers keeps
+only the first 64 KiB of its value and 1 KiB of its key, loses its own headers and gets `dlq-value-size`; the
+original is still at its origin offset.
+
+`ts` must be from 2000-01-01 to 2100-01-01.
 
 ## alerts
 
