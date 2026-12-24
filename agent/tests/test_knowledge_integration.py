@@ -19,6 +19,7 @@ def indexed(knowledge_owner: PgConnection, embedder: OllamaEmbedder) -> None:
     index_knowledge(KNOWLEDGE_DIR, embedder, PgKnowledgeIndex(knowledge_owner), embedder.model)
 
 
+@pytest.mark.ollama
 def test_indexing_twice_embeds_nothing_new(
     indexed: None, knowledge_owner: PgConnection, embedder: OllamaEmbedder
 ) -> None:
@@ -30,6 +31,7 @@ def test_indexing_twice_embeds_nothing_new(
     assert report.unchanged == report.chunks > 0
 
 
+@pytest.mark.ollama
 def test_reader_finds_the_matching_typology(
     indexed: None, knowledge_reader: PgConnection, embedder: OllamaEmbedder
 ) -> None:
@@ -53,6 +55,7 @@ def test_memory_role_writes_only_case_memory(knowledge_memory: PgConnection) -> 
         knowledge_memory.execute("DELETE FROM case_memory")
 
 
+@pytest.mark.ollama
 def test_case_memory_is_searchable_and_excludes_the_current_client(
     knowledge_owner: PgConnection,
     knowledge_memory: PgConnection,
@@ -94,6 +97,7 @@ def test_case_memory_is_searchable_and_excludes_the_current_client(
         )
 
 
+@pytest.mark.ollama
 def test_retrieval_quality(
     indexed: None, knowledge_reader: PgConnection, embedder: OllamaEmbedder
 ) -> None:

@@ -267,5 +267,6 @@ Secrets have no defaults, and empty values count as unset. `repr(settings)` mask
 ## Develop
 
 From the repo root: `make py-lint py-test`, `make py-fmt`. `make py-test-integration` also runs
-`tests/test_agent_queries.py` against the live `antifraud` database, so it needs
-`make up migrate gen`.
+`tests/test_agent_queries.py` against the live `antifraud` database and the knowledge roles, so it
+needs `make up migrate gen` and Ollama with `bge-m3`. `make py-test-integration OLLAMA=0` skips the
+tests that embed; CI runs it that way.

@@ -35,6 +35,7 @@ KNOWLEDGE_MIGRATIONS_DIR ?= migrations/knowledge
 CASES_MIGRATIONS_DIR ?= migrations/cases
 
 PY_DIRS  ?= generator agent
+OLLAMA   ?= 1
 GEN_ARGS ?=
 
 COMPOSE_FILE ?= deploy/compose/docker-compose.yml
@@ -217,11 +218,13 @@ py-test: ## Run Python tests of every project
 		uv run --directory $$dir pytest; \
 	done
 
-py-test-integration: $(GOOSE) ## Run Python integration tests, needs make up, make migrate and make gen
+py-test-integration: $(GOOSE) ## Run Python integration tests, needs make up migrate gen and Ollama with bge-m3; OLLAMA=0 skips the tests that embed
 	@set -e; for dir in $(PY_DIRS); do \
 		echo "==> $$dir"; \
+		marks="integration"; \
+		if [ "$$dir" = agent ] && [ "$(OLLAMA)" = 0 ]; then marks="integration and not ollama"; fi; \
 		GOOSE=$(GOOSE) MIGRATIONS_DIR=$(abspath $(MIGRATIONS_DIR)) \
-			uv run --directory $$dir pytest -m integration; \
+			uv run --directory $$dir pytest -m "$$marks"; \
 	done
 
 py-test-llm: $(ENV_FILE) ## Run the agent end to end against the real LLM (costs money), needs make up migrate gen

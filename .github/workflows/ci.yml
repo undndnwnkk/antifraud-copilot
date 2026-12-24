@@ -102,6 +102,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.10"
+          enable-cache: true
       - name: Dev settings
         run: cp .env.example .env
       - name: Start infra
@@ -110,6 +114,10 @@ jobs:
         run: make migrate
       - name: Go integration tests
         run: make test-integration
+      - name: Generate payments
+        run: make gen
+      - name: Python integration tests
+        run: make py-test-integration OLLAMA=0
       - name: Smoke
         run: make smoke
       - name: Infra logs on failure
