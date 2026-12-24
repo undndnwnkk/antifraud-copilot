@@ -12,9 +12,14 @@ from agent.store import CaseAlreadyDecidedError, CaseNotFoundError
 
 TOKEN_SLACK_SECONDS = 30
 RETRY_STATUSES = {502, 503, 504}
+REFUSED_STATUSES = {400, 413, 422}
 
 
 class CaseApiError(RuntimeError):
+    pass
+
+
+class CaseRefusedError(CaseApiError):
     pass
 
 
@@ -161,6 +166,8 @@ class ApiCaseStore:
             raise CaseNotFoundError(f"{path}: {message}")
         if response.status_code == 409:
             raise CaseAlreadyDecidedError(f"{path}: {message}")
+        if response.status_code in REFUSED_STATUSES:
+            raise CaseRefusedError(f"case-api {path}: HTTP {response.status_code}: {message}")
         raise CaseApiError(f"case-api {path}: HTTP {response.status_code}: {message}")
 
     def detail(self, case_id: UUID) -> CaseDetail:

@@ -304,6 +304,7 @@ def run_worker(settings: Settings, args: argparse.Namespace, out: TextIO) -> int
                 lambda case_id: store.detail(case_id).status,
                 left,
                 on_spend=budget.add if budget else lambda: None,
+                check_data=app.check_data,
             )
             out.write(
                 f"worker: {api_settings.case_api_url}, group {api_settings.agent_worker_group}, "

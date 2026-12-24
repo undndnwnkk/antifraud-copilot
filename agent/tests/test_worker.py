@@ -1,5 +1,7 @@
 import json
+import sqlite3
 import time
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -7,14 +9,17 @@ from uuid import UUID
 import pytest
 from confluent_kafka import Message
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.sqlite import SqliteSaver
 
 from agent.case import Case, Decision
-from agent.case_api import CaseApiError
+from agent.case_api import CaseApiError, CaseRefusedError
 from agent.dossier import Dossier
 from agent.graph import build_graph
-from agent.llm.base import Usage
-from agent.loop import EventSink, Investigation
+from agent.llm.base import LLMError, Response, StreamEvent, ToolSpec, Usage
+from agent.llm.base import Message as LLMMessage
+from agent.loop import EventSink, Investigation, investigate
 from agent.store import FixtureCaseStore
+from agent.tools.registry import Registry
 from agent.worker import CaseEvent, Heartbeat, Outcome, SpentBudget, Worker
 
 CASE_ID = UUID(int=1)
@@ -61,13 +66,14 @@ class FakeInvestigator:
             tool_calls=[],
             results=[],
             usage=Usage(),
-            cost_nano_usd=0,
+            cost_nano_usd=80_000_000,
             elapsed_ms=1.0,
         )
 
 
 class CaseApiLikeStore(FixtureCaseStore):
     failures = 0
+    refuses_dossiers = False
 
     def decide(self, decision: Decision) -> None:
         super().record_decision(CASE_ID, decision)
@@ -81,6 +87,10 @@ class CaseApiLikeStore(FixtureCaseStore):
         if self.failures > 0:
             self.failures -= 1
             raise CaseApiError("case-api restarting")
+        if not investigation.model:
+            raise CaseRefusedError("HTTP 400: model is required")
+        if self.refuses_dossiers and investigation.dossier is not None:
+            raise CaseRefusedError("HTTP 400: investigation cannot be stored")
         super().save_investigation(investigation)
 
 
@@ -263,7 +273,7 @@ def test_spending_is_counted_before_the_investigation_runs(tmp_path: Path) -> No
     spent: list[int] = []
 
     def explode(case: Case, on_event: EventSink) -> Investigation:
-        raise RuntimeError("killed mid-investigation")
+        raise SystemExit("killed mid-investigation")
 
     s.worker = Worker(
         s.store,
@@ -275,7 +285,7 @@ def test_spending_is_counted_before_the_investigation_runs(tmp_path: Path) -> No
         sleep=lambda _: None,
         on_spend=lambda: spent.append(1),
     )
-    with pytest.raises(RuntimeError):
+    with pytest.raises(SystemExit):
         s.worker.handle(REQUESTED)
     assert spent == [1]
 
@@ -287,3 +297,135 @@ def test_heartbeat_beats_while_work_blocks(tmp_path: Path) -> None:
         first = path.stat().st_mtime_ns
         time.sleep(0.05)
         assert path.stat().st_mtime_ns > first
+
+
+class LLMDown:
+    def complete(self, system: str, messages: list[LLMMessage], tools: list[ToolSpec]) -> Response:
+        raise LLMError("Anthropic request failed: overloaded")
+
+    def stream(
+        self, system: str, messages: list[LLMMessage], tools: list[ToolSpec]
+    ) -> Iterator[StreamEvent]:
+        raise LLMError("Anthropic request failed: overloaded")
+
+
+class NoRows:
+    def rows(self, sql: str, parameters: Mapping[str, object]) -> list[dict[str, Any]]:
+        return []
+
+
+def run_one(s: Setup, event: CaseEvent = REQUESTED) -> tuple[Outcome | None, list[int]]:
+    source = Source([event.model_dump_json().encode()])
+    return s.worker.run(source, source.empty), source.committed
+
+
+def with_investigator(s: Setup, investigator: Any) -> Setup:
+    checkpointer = InMemorySaver()
+    s.worker = Worker(
+        s.store,
+        build_graph(s.store, investigator, checkpointer),
+        checkpointer,
+        lambda *_: None,
+        lambda _: "queued",
+        5,
+        sleep=lambda _: None,
+    )
+    return s
+
+
+@pytest.mark.parametrize("model", ["claude-opus-5-5", ""])
+def test_an_llm_outage_is_shown_to_the_analyst_and_does_not_block_the_queue(
+    tmp_path: Path, model: str
+) -> None:
+    def llm_down(case: Case, on_event: EventSink) -> Investigation:
+        return investigate(case, LLMDown(), Registry(NoRows(), case.scope()), model=model)
+
+    s = with_investigator(Setup(tmp_path), llm_down)
+    assert run_one(s) == (None, [0])
+    stored = s.store.get_investigation(CASE_ID)
+    assert stored is not None and stored.status == "failed" and stored.model
+
+
+def test_a_crash_in_the_investigation_is_a_failed_investigation(tmp_path: Path) -> None:
+    def crash(case: Case, on_event: EventSink) -> Investigation:
+        raise OverflowError("date value out of range")
+
+    s = with_investigator(Setup(tmp_path), crash)
+    assert run_one(s) == (None, [0])
+    stored = s.store.get_investigation(CASE_ID)
+    assert stored is not None
+    assert (stored.status, stored.failure) == ("failed", "the agent crashed: OverflowError")
+
+
+def test_a_dossier_case_api_refuses_becomes_a_failure_that_keeps_its_cost(tmp_path: Path) -> None:
+    s = Setup(tmp_path)
+    s.store.refuses_dossiers = True
+    assert run_one(s) == (None, [0])
+    assert s.investigator.runs == 1
+    stored = s.store.get_investigation(CASE_ID)
+    assert stored is not None and stored.status == "failed" and stored.dossier is None
+    assert "cannot be stored" in (stored.failure or "")
+    assert (stored.model, stored.cost_nano_usd) == ("claude-opus-5-5", 80_000_000)
+
+
+def test_a_paid_investigation_is_stored_after_a_restart_without_a_new_llm_run(
+    tmp_path: Path,
+) -> None:
+    s = Setup(tmp_path)
+    s.store.failures = 10
+    spent: list[int] = []
+
+    def one_run(max_investigations: int) -> Outcome:
+        with sqlite3.connect(tmp_path / "checkpoints.sqlite", check_same_thread=False) as conn:
+            saver = SqliteSaver(conn)
+            worker = Worker(
+                s.store,
+                build_graph(s.store, s.investigator, saver),
+                saver,
+                lambda *_: None,
+                lambda _: "queued",
+                max_investigations,
+                sleep=lambda _: None,
+                on_spend=lambda: spent.append(1),
+            )
+            return worker.handle_with_retries(REQUESTED)
+
+    assert one_run(1) is Outcome.RETRY_LATER
+    s.store.failures = 0
+    assert one_run(0) is Outcome.INVESTIGATED
+    assert (s.investigator.runs, spent) == (1, [1])
+    stored = s.store.get_investigation(CASE_ID)
+    assert stored is not None and stored.status == "completed"
+
+
+def test_no_budget_is_spent_while_clickhouse_is_down(tmp_path: Path) -> None:
+    s = Setup(tmp_path)
+    spent: list[int] = []
+    checkpointer = InMemorySaver()
+
+    def down() -> None:
+        raise ConnectionError("ClickHouse does not answer")
+
+    s.worker = Worker(
+        s.store,
+        build_graph(s.store, s.investigator, checkpointer),
+        checkpointer,
+        lambda *_: None,
+        lambda _: "queued",
+        5,
+        sleep=lambda _: None,
+        on_spend=lambda: spent.append(1),
+        check_data=down,
+    )
+    assert run_one(s) == (Outcome.RETRY_LATER, [])
+    assert (s.investigator.runs, spent) == (0, [])
+
+
+def test_an_unexpected_error_on_a_decision_does_not_block_the_queue(tmp_path: Path) -> None:
+    s = Setup(tmp_path)
+
+    def unreadable(case_id: UUID) -> Decision | None:
+        raise ValueError("unreadable decision")
+
+    s.store.get_decision = unreadable  # type: ignore[method-assign]
+    assert run_one(s, DECIDED) == (None, [0])

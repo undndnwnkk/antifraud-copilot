@@ -7,7 +7,7 @@ import pytest
 from pydantic import SecretStr
 
 from agent.case import Decision
-from agent.case_api import ApiCaseStore, CaseApiError, TokenSource
+from agent.case_api import ApiCaseStore, CaseApiError, CaseRefusedError, TokenSource
 from agent.llm.base import Usage
 from agent.loop import Investigation
 from agent.store import CaseAlreadyDecidedError, CaseNotFoundError
@@ -187,3 +187,26 @@ def test_agent_never_records_a_decision_of_its_own() -> None:
     )
     with pytest.raises(CaseApiError, match="the agent never records one"):
         store.record_decision(CASE_ID, decision)
+
+
+@pytest.mark.parametrize(
+    ("status", "refused"), [(400, True), (413, True), (422, True), (403, False), (500, False)]
+)
+def test_only_a_refusal_of_the_document_is_final(status: int, refused: bool) -> None:
+    store = make(lambda _: httpx.Response(status, json={"message": "no"}), Keycloak())
+    with pytest.raises(CaseApiError) as err:
+        store.get_case(CASE_ID)
+    assert isinstance(err.value, CaseRefusedError) is refused
+
+
+def test_a_keycloak_username_of_any_allowed_length_can_decide() -> None:
+    decision = {
+        "action": "reject",
+        "analyst": "a" * 255,
+        "comment": "",
+        "decided_at": "2026-11-02T09:00:00Z",
+    }
+    body = CASE | {"status": "rejected", "decision_details": decision}
+    store = make(lambda _: httpx.Response(200, json=body), Keycloak())
+    stored = store.get_decision(CASE_ID)
+    assert stored is not None and stored.analyst == "a" * 255

@@ -71,8 +71,13 @@ never decide.
 - `case.decided`: the decision comes from case-api, the graph resumes, checks that case-api holds the same
   decision and adds the case to case memory. A case decided without an investigation goes to memory too.
 - Every investigation costs LLM tokens, so a run stops after `AGENT_WORKER_MAX_INVESTIGATIONS` (default 10, or
-  `--max-investigations N`) and leaves the next request uncommitted for the next run. Unreadable events are
-  skipped; case-api errors are retried three times, then the event is skipped and logged.
+  `--max-investigations N`) and leaves the next request uncommitted for the next run.
+- One case never blocks the queue. If the LLM is down, the agent crashes, or case-api refuses the dossier (400, 413,
+  422), the case gets a failed investigation with the reason and the analyst can ask again. Unreadable events are
+  skipped.
+- If case-api, Keycloak or ClickHouse is down, the worker retries, then stops without committing. A finished
+  investigation waits in the checkpoint file and is stored by the next run without a new LLM call. ClickHouse is
+  checked before the budget is spent.
 
 The CLI commands `cases`, `investigate`, `decide` and `show` use the fixture store by default; `CASE_STORE=api`
 points them at case-api too (`decide` then only works for decisions already made in case-api).

@@ -79,6 +79,11 @@ def lazy_clickhouse(settings: Settings) -> Lazy[Client]:
     return Lazy(lambda: connect_clickhouse(settings), lambda client: client.close())
 
 
+def check_clickhouse(client: Lazy[Client]) -> None:
+    if not client.get().ping():
+        raise ConnectionError("ClickHouse does not answer")
+
+
 def make_store(settings: Settings, stack: ExitStack) -> CaseStore:
     if settings.case_store == "fixtures":
         return FixtureCaseStore(settings.case_alerts_path, settings.case_state_dir)
@@ -210,7 +215,9 @@ def make_investigator(
 
         def attempt(used_provider: LLMProvider, used_tools: list[Tool]) -> Investigation:
             registry = registry_for(case.scope(), used_tools, settings.agent_max_tool_calls)
-            return investigate(case, used_provider, registry, budget, on_event)
+            return investigate(
+                case, used_provider, registry, budget, on_event, model=settings.llm_model
+            )
 
         return observing.run(case, provider, tools, attempt)
 
@@ -228,12 +235,14 @@ class App:
         graph: ReviewGraph,
         knowledge: Knowledge,
         checkpointer: SqliteSaver,
+        check_data: Callable[[], None],
     ) -> None:
         self.settings = settings
         self.store = store
         self.graph = graph
         self.knowledge = knowledge
         self.checkpointer = checkpointer
+        self.check_data = check_data
 
 
 @contextmanager
@@ -262,6 +271,7 @@ def open_app(settings: Settings) -> Iterator[App]:
                     graph=graph,
                     knowledge=knowledge,
                     checkpointer=checkpointer,
+                    check_data=lambda: check_clickhouse(client),
                 )
             finally:
                 observability.close()
