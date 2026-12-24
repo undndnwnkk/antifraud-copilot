@@ -41,8 +41,11 @@ export class Api {
     try {
       token = await this.token();
     } catch (err) {
-      this.onUnauthorized();
-      throw err instanceof ApiError ? err : new ApiError(401, "Your session ended. Sign in again.");
+      const reason = err instanceof ApiError ? err : new ApiError(401, "Your session ended. Sign in again.");
+      if (reason.status === 401) {
+        this.onUnauthorized();
+      }
+      throw reason;
     }
     const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
     if (body !== undefined) {

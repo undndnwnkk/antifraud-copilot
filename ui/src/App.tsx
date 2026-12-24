@@ -2,9 +2,11 @@ import type { User, UserManager } from "oidc-client-ts";
 import { useEffect, useMemo, useState } from "react";
 
 import { Api, ApiError } from "./api";
-import { completeSignIn } from "./auth";
+import { completeSignIn, currentUser, renew } from "./auth";
 import { Workspace } from "./components/Workspace";
 import { config } from "./config";
+
+const KEYCLOAK_DOWN = "Keycloak does not answer. Try again in a moment.";
 
 type State = { kind: "loading" } | { kind: "signed-out"; error?: string } | { kind: "signed-in"; user: User };
 
@@ -18,13 +20,20 @@ export function App({ manager }: { manager: UserManager }) {
     );
     const loaded = (user: User) => setState({ kind: "signed-in", user });
     const gone = () => setState({ kind: "signed-out", error: "Your session ended. Sign in again." });
+    const refresh = () =>
+      void renew(manager).then(
+        (user) => user ?? gone(),
+        () => undefined,
+      );
     manager.events.addUserLoaded(loaded);
     manager.events.addUserSignedOut(gone);
-    manager.events.addAccessTokenExpired(gone);
+    manager.events.addAccessTokenExpiring(refresh);
+    manager.events.addAccessTokenExpired(refresh);
     return () => {
       manager.events.removeUserLoaded(loaded);
       manager.events.removeUserSignedOut(gone);
-      manager.events.removeAccessTokenExpired(gone);
+      manager.events.removeAccessTokenExpiring(refresh);
+      manager.events.removeAccessTokenExpired(refresh);
     };
   }, [manager]);
 
@@ -33,8 +42,10 @@ export function App({ manager }: { manager: UserManager }) {
       new Api(
         config.apiUrl,
         async () => {
-          const user = await manager.getUser();
-          if (!user || user.expired) {
+          const user = await currentUser(manager).catch(() => {
+            throw new ApiError(0, KEYCLOAK_DOWN);
+          });
+          if (!user) {
             throw new ApiError(401, "Your session ended. Sign in again.");
           }
           return user.access_token;
@@ -47,6 +58,17 @@ export function App({ manager }: { manager: UserManager }) {
       ),
     [manager],
   );
+
+  const signIn = () =>
+    void manager.signinRedirect().catch(() => setState({ kind: "signed-out", error: KEYCLOAK_DOWN }));
+  const signOut = () =>
+    void manager.signoutRedirect().catch(async () => {
+      await manager.removeUser();
+      setState({
+        kind: "signed-out",
+        error: "Signed out here, but Keycloak does not answer: its own session may still be open.",
+      });
+    });
 
   if (state.kind === "loading") {
     return <p className="center muted">Loading…</p>;
@@ -61,9 +83,9 @@ export function App({ manager }: { manager: UserManager }) {
             {state.error}
           </p>
         )}
-        <button onClick={() => void manager.signinRedirect()}>Sign in with Keycloak</button>
+        <button onClick={signIn}>Sign in with Keycloak</button>
       </div>
     );
   }
-  return <Workspace api={api} onSignOut={() => void manager.signoutRedirect()} />;
+  return <Workspace api={api} onSignOut={signOut} />;
 }

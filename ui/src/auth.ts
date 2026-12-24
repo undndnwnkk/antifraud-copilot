@@ -1,4 +1,4 @@
-import { UserManager, WebStorageStateStore, type User } from "oidc-client-ts";
+import { ErrorResponse, UserManager, WebStorageStateStore, type User } from "oidc-client-ts";
 
 import { config } from "./config";
 
@@ -11,7 +11,7 @@ export function createUserManager(): UserManager {
     post_logout_redirect_uri: `${origin}/`,
     response_type: "code",
     scope: "openid profile",
-    automaticSilentRenew: true,
+    automaticSilentRenew: false,
     userStore: new WebStorageStateStore({ store: window.sessionStorage }),
     stateStore: new WebStorageStateStore({ store: window.sessionStorage }),
   });
@@ -23,6 +23,37 @@ export function isCallback(url: URL): boolean {
 
 function clearQuery(url: URL): void {
   window.history.replaceState({}, document.title, url.pathname + url.hash);
+}
+
+const renewals = new WeakMap<UserManager, Promise<User | null>>();
+
+export function renew(manager: UserManager): Promise<User | null> {
+  let running = renewals.get(manager);
+  if (!running) {
+    running = exchangeRefreshToken(manager).finally(() => renewals.delete(manager));
+    renewals.set(manager, running);
+  }
+  return running;
+}
+
+async function exchangeRefreshToken(manager: UserManager): Promise<User | null> {
+  const user = await manager.getUser();
+  if (user?.refresh_token) {
+    try {
+      return await manager.signinSilent();
+    } catch (err) {
+      if (!(err instanceof ErrorResponse)) {
+        throw err;
+      }
+    }
+  }
+  await manager.removeUser();
+  return null;
+}
+
+export async function currentUser(manager: UserManager): Promise<User | null> {
+  const user = await manager.getUser();
+  return user?.expired ? renew(manager) : user;
 }
 
 const pending = new WeakMap<UserManager, Promise<User | null>>();
@@ -48,17 +79,5 @@ async function finishSignIn(manager: UserManager): Promise<User | null> {
   if (url.searchParams.has("state")) {
     clearQuery(url);
   }
-  const user = await manager.getUser();
-  if (!user) {
-    return null;
-  }
-  if (!user.expired) {
-    return user;
-  }
-  try {
-    return await manager.signinSilent();
-  } catch {
-    await manager.removeUser();
-    return null;
-  }
+  return currentUser(manager);
 }
