@@ -181,7 +181,8 @@ and MRR 0.96 on 24 queries (8 of them in Russian); a query takes 209 ms median, 
   - case-api creates cases `ON CONFLICT DO NOTHING`, with UUIDv5 alert ids.
 
   Offsets are committed only after the work, so a redelivery adds no duplicates. Bad records go to a DLQ with
-  their origin. A payment that Redis cannot score is logged and skipped, so its alert is lost.
+  their origin. While Redis refuses writes (out of memory, a read-only replica), scoring retries the batch. A payment
+  whose own state in Redis is broken is logged and skipped, so its alert is lost.
 - **Transactional outbox:** every case change and its event are written in one Postgres transaction; a relay
   publishes the events.
 - **Least privilege:**
