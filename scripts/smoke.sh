@@ -7,7 +7,7 @@ cd "$ROOT_DIR"
 ENV_FILE="${ENV_FILE:-.env}"
 COMPOSE_FILE="${COMPOSE_FILE:-deploy/compose/docker-compose.yml}"
 GO="${GO:-go}"
-GATEWAY_PORT="${SMOKE_GATEWAY_PORT:-18080}"
+SMOKE_PORT="${SMOKE_GATEWAY_PORT:-18080}"
 TIMEOUT="${SMOKE_TIMEOUT:-30}"
 
 if [[ ! -f "$ENV_FILE" ]]; then
@@ -167,9 +167,9 @@ check_keycloak() {
 }
 
 check_gateway() {
-  local url="http://127.0.0.1:$GATEWAY_PORT/healthz" code="" i
+  local url="http://127.0.0.1:$SMOKE_PORT/healthz" code="" i
   "$GO" build -o "$WORK_DIR/gateway" ./cmd/gateway || return 1
-  PORT="$GATEWAY_PORT" "$WORK_DIR/gateway" >"$WORK_DIR/gateway.log" 2>&1 &
+  PORT="$SMOKE_PORT" "$WORK_DIR/gateway" >"$WORK_DIR/gateway.log" 2>&1 &
   GATEWAY_PID=$!
   for ((i = 0; i < TIMEOUT * 5; i++)); do
     if ! kill -0 "$GATEWAY_PID" 2>/dev/null; then
@@ -182,11 +182,11 @@ check_gateway() {
     sleep 0.2
   done
   [[ "$code" == "200" ]] || { stop_gateway; echo "GET $url: HTTP ${code:-none}, expected 200"; return 1; }
-  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$GATEWAY_PORT/api/cases")" || true
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$SMOKE_PORT/api/cases")" || true
   [[ "$code" == "401" ]] || { stop_gateway; echo "GET /api/cases without a token: HTTP $code, expected 401"; return 1; }
   if [[ -n "$AGENT_TOKEN" ]]; then
     code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H "Authorization: Bearer $AGENT_TOKEN" \
-      "http://127.0.0.1:$GATEWAY_PORT/api/cases")" || true
+      "http://127.0.0.1:$SMOKE_PORT/api/cases")" || true
     [[ "$code" == "403" ]] || { stop_gateway; echo "GET /api/cases as the agent: HTTP $code, expected 403"; return 1; }
   fi
   stop_gateway
