@@ -12,6 +12,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/google/uuid"
+	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/undndnwnkk/antifraud-copilot/internal/ingest"
 	"github.com/undndnwnkk/antifraud-copilot/internal/payment"
@@ -100,6 +101,51 @@ func TestClickHouseStoreFindsStoredPayments(t *testing.T) {
 	}
 	if amount != 123_456 || device2 == nil || *device2 != device || !ts.Equal(first.TS) {
 		t.Errorf("stored amount=%d device=%v ts=%v", amount, device2, ts)
+	}
+}
+
+func TestRedeliveredPaymentIsStoredOnceAtAnyPrecision(t *testing.T) {
+	conn, addr := ownerConn(t)
+	db := scratchDatabase(t, conn)
+	ctx := context.Background()
+	store, err := ingest.OpenClickHouse(ctx, ingest.ClickHouseConfig{
+		Addr:        addr,
+		Database:    db,
+		User:        testenv.Get(t, "CLICKHOUSE_USER", "default"),
+		Password:    testenv.Get(t, "CLICKHOUSE_PASSWORD", ""),
+		DialTimeout: 5 * time.Second,
+		ReadTimeout: 10 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	svc := ingest.NewService(store, &fakeDLQ{}, quiet, fast)
+
+	for _, ts := range []string{
+		"2026-11-01T10:00:00Z", "2026-11-01T10:00:00.500Z", "2026-11-01T10:00:00.999999Z", "2026-11-01T13:00:00.001+03:00",
+	} {
+		t.Run(ts, func(t *testing.T) {
+			id := uuid.New()
+			rec := record(t, map[string]any{"id": id.String(), "ts": ts})
+			for delivery := range 2 {
+				stats, err := svc.Process(ctx, []*kgo.Record{rec})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want := 1 - delivery; stats.Inserted != want {
+					t.Errorf("delivery %d inserted %d rows, want %d", delivery+1, stats.Inserted, want)
+				}
+			}
+			var rows uint64
+			row := conn.QueryRow(ctx, fmt.Sprintf("SELECT count() FROM %s.payments WHERE id = ?", db), id)
+			if err := row.Scan(&rows); err != nil {
+				t.Fatal(err)
+			}
+			if rows != 1 {
+				t.Errorf("%d rows for one payment", rows)
+			}
+		})
 	}
 }
 
