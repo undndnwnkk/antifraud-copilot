@@ -18,4 +18,18 @@ describe("Queue", () => {
     await userEvent.click(screen.getByRole("tab", { name: "All" }));
     expect(api.listCases).toHaveBeenLastCalledWith({ status: undefined, limit: 50, offset: 0 });
   });
+
+  it("loads the list again when the open tab is clicked", async () => {
+    const api = fakeApi();
+    render(<Queue api={api} />);
+    await screen.findByText("2026-11-15 23:06 UTC");
+
+    await userEvent.click(screen.getByRole("tab", { name: "In review" }));
+    expect(await screen.findByText("2026-11-15 23:06 UTC")).toBeInTheDocument();
+    expect(api.listCases).toHaveBeenCalledTimes(2);
+
+    await userEvent.click(screen.getByRole("tab", { name: "New" }));
+    await screen.findByText("2026-11-15 23:06 UTC");
+    expect(api.listCases).toHaveBeenCalledTimes(3);
+  });
 });

@@ -40,6 +40,7 @@ export function Queue({ api }: { api: Api }) {
     setStatus(next);
     setOffset(0);
     setCases(null);
+    setVersion((v) => v + 1);
   };
 
   return (
