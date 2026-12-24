@@ -13,6 +13,7 @@ require (
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/twmb/franz-go v1.22.4
 	github.com/twmb/franz-go/pkg/kadm v1.20.1
+	github.com/twmb/franz-go/pkg/kfake v0.0.0-20261202034806-6cce2748b5a8
 	golang.org/x/sync v0.25.0
 	golang.org/x/time v0.15.0
 )

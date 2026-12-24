@@ -87,6 +87,8 @@ func TestDecodeRejectsBadPayments(t *testing.T) {
 		{name: "absurd amount", changes: map[string]any{"amount_kopecks": int64(9223372036854775807)}, want: "amount_kopecks must be from 1"},
 		{name: "unknown operation", changes: map[string]any{"operation": "refund"}, want: "operation"},
 		{name: "missing id", changes: map[string]any{"id": nil}, want: "id is missing"},
+		{name: "ts before ClickHouse can store it", changes: map[string]any{"ts": "0001-06-01T00:00:00Z"}, want: "ts must be from"},
+		{name: "ts in the far future", changes: map[string]any{"ts": "9999-06-01T00:00:00Z"}, want: "ts must be from"},
 		{name: "bad mcc", changes: map[string]any{"mcc": "54"}, want: "mcc"},
 		{name: "bad currency", changes: map[string]any{"currency": "rub"}, want: "currency"},
 		{name: "unknown time zone", changes: map[string]any{"client_timezone": "Mars/Olympus"}, want: "IANA"},
