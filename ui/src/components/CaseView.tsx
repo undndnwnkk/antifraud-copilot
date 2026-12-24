@@ -85,7 +85,17 @@ export function CaseView({ api, id, canDecide }: { api: Api; id: string; canDeci
   const [error, setError] = useState<string | null>(null);
 
   const [version, setVersion] = useState(0);
+  const [answered, setAnswered] = useState(-1);
   const reload = useCallback(() => setVersion((v) => v + 1), []);
+  const changed = useCallback(
+    (d?: Detail) => {
+      if (d) {
+        setDetail(d);
+      }
+      reload();
+    },
+    [reload],
+  );
 
   useEffect(() => {
     let active = true;
@@ -94,11 +104,13 @@ export function CaseView({ api, id, canDecide }: { api: Api; id: string; canDeci
         if (active) {
           setDetail(d);
           setError(null);
+          setAnswered(version);
         }
       },
       (err: unknown) => {
         if (active) {
           setError(err instanceof ApiError ? err.message : String(err));
+          setAnswered(version);
         }
       },
     );
@@ -108,27 +120,31 @@ export function CaseView({ api, id, canDecide }: { api: Api; id: string; canDeci
   }, [api, id, version]);
 
   useEffect(() => {
-    if (detail?.status !== "queued") {
+    if (detail?.status !== "queued" || answered !== version) {
       return;
     }
-    const timer = window.setInterval(reload, POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [detail?.status, reload]);
+    const timer = window.setTimeout(reload, POLL_MS);
+    return () => window.clearTimeout(timer);
+  }, [detail?.status, answered, version, reload]);
 
-  if (error) {
-    return (
+  if (!detail) {
+    return error ? (
       <section>
         <a href="#/">← Cases</a>
         <p className="error" role="alert">{error}</p>
       </section>
+    ) : (
+      <p className="muted">Loading…</p>
     );
-  }
-  if (!detail) {
-    return <p className="muted">Loading…</p>;
   }
   return (
     <section>
       <a href="#/">← Cases</a>
+      {error && (
+        <p className="error" role="alert">
+          {error} The case below may be out of date.
+        </p>
+      )}
       <header className="case-header">
         <h1>
           {RULE_LABELS[detail.rule] ?? detail.rule} <StatusBadge status={detail.status} />
@@ -154,7 +170,7 @@ export function CaseView({ api, id, canDecide }: { api: Api; id: string; canDeci
             </p>
           )}
         </div>
-        <DecisionPanel api={api} detail={detail} canDecide={canDecide} onChange={reload} />
+        <DecisionPanel api={api} detail={detail} canDecide={canDecide} onChange={changed} />
       </div>
     </section>
   );

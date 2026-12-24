@@ -65,6 +65,10 @@ func (h handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		auth.WriteError(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, ErrDecided):
 		auth.WriteError(w, http.StatusConflict, "decided", err.Error())
+	case errors.Is(err, ErrChanged):
+		auth.WriteError(w, http.StatusConflict, "changed", err.Error())
+	case errors.Is(err, ErrNotQueued):
+		auth.WriteError(w, http.StatusConflict, "not_queued", err.Error())
 	case errors.As(err, &tooBig):
 		auth.WriteError(w, http.StatusRequestEntityTooLarge, "too_large", err.Error())
 	case errors.Is(err, ErrInvalid):

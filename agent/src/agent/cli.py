@@ -176,6 +176,11 @@ def cmd_investigate(app: App, args: argparse.Namespace, out: TextIO) -> int:
         out.write(f"case {case.case_id} is already decided; see: agent show {case.case_id}\n")
         return EXIT_OK
     review = pending_review(app, case.case_id)
+    if review is None and isinstance(app.store, ApiCaseStore):
+        status = app.store.detail(case.case_id).status
+        if status != "queued":
+            out.write(f"case {case.case_id} is {status}: an analyst has to ask for it first\n")
+            return EXIT_ERROR
     if review is None:
         write_stream(
             app.graph.stream(
@@ -304,6 +309,7 @@ def run_worker(settings: Settings, args: argparse.Namespace, out: TextIO) -> int
                 lambda case_id: store.detail(case_id).status,
                 left,
                 on_spend=budget.add if budget else lambda: None,
+                check_data=app.check_data,
             )
             out.write(
                 f"worker: {api_settings.case_api_url}, group {api_settings.agent_worker_group}, "

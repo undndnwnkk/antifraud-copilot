@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -175,6 +177,112 @@ func TestCaseLifecycle(t *testing.T) {
 	}
 }
 
+func dossier(t *testing.T, id uuid.UUID, recommendation string) caseapi.Investigation {
+	t.Helper()
+	inv, err := caseapi.ParseInvestigation(id, []byte(strings.Replace(investigationBody(id), "likely_fraud", recommendation, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return inv
+}
+
+func TestDossierIsTakenOnlyWhenSomeoneAskedForIt(t *testing.T) {
+	s := scratchStore(t)
+	ctx := context.Background()
+	a := alert("burst")
+	if _, err := s.CreateFromAlerts(ctx, []caseapi.Alert{a}, false); err != nil {
+		t.Fatal(err)
+	}
+	first, second := dossier(t, a.AlertID, "likely_legit"), dossier(t, a.AlertID, "likely_fraud")
+
+	if _, err := s.SaveInvestigation(ctx, a.AlertID, first); !errors.Is(err, caseapi.ErrNotQueued) {
+		t.Errorf("a dossier for a new case: %v, want ErrNotQueued", err)
+	}
+	if _, err := s.RequestInvestigation(ctx, a.AlertID, "anna"); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.SaveInvestigation(ctx, a.AlertID, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeated, err := s.SaveInvestigation(ctx, a.AlertID, first)
+	if err != nil || !repeated.UpdatedAt.Equal(saved.UpdatedAt) {
+		t.Errorf("the same dossier sent again: %+v, %v; want no change and no error", repeated, err)
+	}
+	if _, err := s.SaveInvestigation(ctx, a.AlertID, second); !errors.Is(err, caseapi.ErrNotQueued) {
+		t.Errorf("another dossier while the case is in review: %v, want ErrNotQueued", err)
+	}
+	d, err := s.Get(ctx, a.AlertID)
+	if err != nil || *d.Recommendation != "likely_legit" {
+		t.Errorf("stored dossier says %s, %v", *d.Recommendation, err)
+	}
+	want := []string{caseapi.EventCreated, caseapi.EventInvestigationRequested, caseapi.EventInvestigated}
+	if got := outboxTypes(t, s, a.AlertID); !slices.Equal(got, want) {
+		t.Errorf("outbox = %v, want %v", got, want)
+	}
+}
+
+func TestDecisionIsRefusedWhenTheCaseChangedSinceItWasRead(t *testing.T) {
+	s := scratchStore(t)
+	ctx := context.Background()
+	a := alert("burst")
+	if _, err := s.CreateFromAlerts(ctx, []caseapi.Alert{a}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveInvestigation(ctx, a.AlertID, dossier(t, a.AlertID, "likely_legit")); err != nil {
+		t.Fatal(err)
+	}
+	seen, err := s.Get(ctx, a.AlertID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RequestInvestigation(ctx, a.AlertID, "boris"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveInvestigation(ctx, a.AlertID, dossier(t, a.AlertID, "likely_fraud")); err != nil {
+		t.Fatal(err)
+	}
+
+	stale := caseapi.DecisionInput{Action: "approve", SeenUpdatedAt: &seen.UpdatedAt}
+	if _, err := s.Decide(ctx, a.AlertID, "anna", stale); !errors.Is(err, caseapi.ErrChanged) {
+		t.Fatalf("approving a dossier the analyst never saw: %v, want ErrChanged", err)
+	}
+	fresh, err := s.Get(ctx, a.AlertID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.DecisionInfo != nil {
+		t.Fatalf("a refused decision was stored: %+v", fresh.DecisionInfo)
+	}
+	decided, err := s.Decide(ctx, a.AlertID, "anna", caseapi.DecisionInput{Action: "reject", SeenUpdatedAt: &fresh.UpdatedAt})
+	if err != nil || decided.Status != caseapi.StatusRejected {
+		t.Errorf("deciding on the current dossier: %+v, %v", decided, err)
+	}
+}
+
+func TestDossierPostgresCannotStoreIsInvalidInput(t *testing.T) {
+	s := scratchStore(t)
+	ctx := context.Background()
+	a := alert("burst")
+	if _, err := s.CreateFromAlerts(ctx, []caseapi.Alert{a}, true); err != nil {
+		t.Fatal(err)
+	}
+	body := strings.Replace(investigationBody(a.AlertID), `"failure":null`, `"failure":"NUL \u0000 inside"`, 1)
+	inv, err := caseapi.ParseInvestigation(a.AlertID, []byte(body))
+	if err != nil || !strings.Contains(string(inv.Body), `\u0000`) {
+		t.Fatalf("body = %s, %v", inv.Body, err)
+	}
+	if _, err := s.SaveInvestigation(ctx, a.AlertID, inv); !errors.Is(err, caseapi.ErrInvalid) {
+		t.Errorf("error = %v, want ErrInvalid, so the agent does not send it again forever", err)
+	}
+	if _, err := s.SaveInvestigation(ctx, a.AlertID, dossier(t, a.AlertID, "likely_legit")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveInvestigation(ctx, a.AlertID, inv); !errors.Is(err, caseapi.ErrInvalid) {
+		t.Errorf("error in review = %v, want ErrInvalid", err)
+	}
+}
+
 func TestServiceRoleCannotDeleteOrChangeDecisions(t *testing.T) {
 	s := scratchStore(t)
 	ctx := context.Background()
@@ -206,45 +314,33 @@ func TestAutoInvestigateQueuesNewCases(t *testing.T) {
 	}
 }
 
-func TestRelayPublishesTheOutboxOnce(t *testing.T) {
-	s := scratchStore(t)
-	ctx := context.Background()
-	brokers := strings.Split(testenv.Get(t, "KAFKA_BROKERS", "localhost:9092"), ",")
-	topic := "case-events-test-" + uuid.NewString()[:8]
+func outboxTopic(t *testing.T) (brokers []string, topic string) {
+	t.Helper()
+	brokers = strings.Split(testenv.Get(t, "KAFKA_BROKERS", "localhost:9092"), ",")
+	topic = "case-events-test-" + uuid.NewString()[:8]
 	admin, err := kgo.NewClient(kgo.SeedBrokers(brokers...))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Close()
+	t.Cleanup(admin.Close)
 	adm := kadm.NewClient(admin)
-	if _, err := adm.CreateTopic(ctx, 1, 1, nil, topic); err != nil {
+	if _, err := adm.CreateTopic(context.Background(), 1, 1, nil, topic); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = adm.DeleteTopics(context.Background(), topic) })
+	return brokers, topic
+}
 
-	for i := range 3 {
-		if _, err := s.Pool().Exec(ctx, `INSERT INTO outbox (topic, key, event_type, payload) VALUES ($1, $2, $3, $4)`,
-			topic, "case-1", caseapi.EventCreated, `{"n":`+string(rune('0'+i))+`}`); err != nil {
-			t.Fatal(err)
-		}
-	}
-	producer, err := kafka.NewProducer(kafka.Config{Brokers: brokers})
-	if err != nil {
+func addEvent(t *testing.T, s *caseapi.Store, topic string, n int) {
+	t.Helper()
+	if _, err := s.Pool().Exec(context.Background(), `INSERT INTO outbox (topic, key, event_type, payload) VALUES ($1, $2, $3, $4)`,
+		topic, "case-1", caseapi.EventCreated, `{"n":`+strconv.Itoa(n)+`}`); err != nil {
 		t.Fatal(err)
 	}
-	defer producer.Close()
-	relay := caseapi.NewRelay(s.Pool(), producer, quiet, 10*time.Millisecond, 2)
+}
 
-	if n, err := relay.PublishBatch(ctx); err != nil || n != 2 {
-		t.Fatalf("first batch = %d, %v", n, err)
-	}
-	if n, err := relay.PublishBatch(ctx); err != nil || n != 1 {
-		t.Fatalf("second batch = %d, %v", n, err)
-	}
-	if n, err := relay.PublishBatch(ctx); err != nil || n != 0 {
-		t.Fatalf("third batch = %d, %v", n, err)
-	}
-
+func readEvents(t *testing.T, brokers []string, topic string, want int) []string {
+	t.Helper()
 	consumer, err := kgo.NewClient(kgo.SeedBrokers(brokers...), kgo.ConsumeTopics(topic),
 		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()))
 	if err != nil {
@@ -252,9 +348,9 @@ func TestRelayPublishesTheOutboxOnce(t *testing.T) {
 	}
 	defer consumer.Close()
 	var got []string
-	deadline, cancel := context.WithTimeout(ctx, 10*time.Second)
+	deadline, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	for len(got) < 3 {
+	for len(got) < want {
 		fetches := consumer.PollFetches(deadline)
 		if deadline.Err() != nil {
 			t.Fatalf("got %v before the deadline", got)
@@ -263,7 +359,82 @@ func TestRelayPublishesTheOutboxOnce(t *testing.T) {
 			got = append(got, string(r.Value)+"@"+kafka.Header(r, caseapi.HeaderEventID)+":"+kafka.Header(r, caseapi.HeaderEventType))
 		})
 	}
+	return got
+}
+
+func TestRelayPublishesTheOutboxOnce(t *testing.T) {
+	s := scratchStore(t)
+	ctx := context.Background()
+	brokers, topic := outboxTopic(t)
+	for i := range 3 {
+		addEvent(t, s, topic, i)
+	}
+	producer, err := kafka.NewProducer(kafka.Config{Brokers: brokers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer producer.Close()
+	relay := caseapi.NewRelay(s.Pool(), producer, quiet, 10*time.Millisecond, 2)
+
+	for i, want := range []int{2, 1, 0} {
+		if n, err := relay.PublishBatch(ctx); err != nil || n != want {
+			t.Fatalf("batch %d = %d, %v, want %d", i, n, err, want)
+		}
+	}
+	got := readEvents(t, brokers, topic, 3)
 	if strings.Join(got, " ") != `{"n": 0}@1:case.created {"n": 1}@2:case.created {"n": 2}@3:case.created` {
 		t.Errorf("published %v", got)
+	}
+}
+
+type gate struct {
+	reached, open chan struct{}
+}
+
+func (g gate) OnProduceRecordBuffered(*kgo.Record) {
+	close(g.reached)
+	<-g.open
+}
+
+func TestSecondRelayDoesNotOvertakeTheFirst(t *testing.T) {
+	s := scratchStore(t)
+	ctx := context.Background()
+	brokers, topic := outboxTopic(t)
+	slow := gate{reached: make(chan struct{}), open: make(chan struct{})}
+	slowProducer, err := kgo.NewClient(kgo.SeedBrokers(brokers...), kgo.WithHooks(slow))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slowProducer.Close()
+	producer, err := kafka.NewProducer(kafka.Config{Brokers: brokers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer producer.Close()
+	first := caseapi.NewRelay(s.Pool(), slowProducer, quiet, 10*time.Millisecond, 10)
+	second := caseapi.NewRelay(s.Pool(), producer, quiet, 10*time.Millisecond, 10)
+
+	addEvent(t, s, topic, 0)
+	done := make(chan error, 1)
+	go func() {
+		_, err := first.PublishBatch(ctx)
+		done <- err
+	}()
+	<-slow.reached
+	addEvent(t, s, topic, 1)
+	overtook, err := second.PublishBatch(ctx)
+	close(slow.open)
+	if err != nil || overtook != 0 {
+		t.Errorf("second relay published %d events, %v, while the first still holds an earlier one", overtook, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.PublishBatch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := readEvents(t, brokers, topic, 2)
+	if strings.Join(got, " ") != `{"n": 0}@1:case.created {"n": 1}@2:case.created` {
+		t.Errorf("events of one case arrived as %v", got)
 	}
 }

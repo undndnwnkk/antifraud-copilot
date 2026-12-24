@@ -89,6 +89,7 @@ class _Run:
         budget: Budget,
         on_event: EventSink,
         clock: Callable[[], float],
+        model: str,
     ) -> None:
         self.case = case
         self.provider = provider
@@ -100,7 +101,7 @@ class _Run:
         self.messages = [Message(role="user", text=case_brief(case))]
         self.tools: list[ToolSpec] = [*registry.specs(), submit_dossier_spec()]
         self.usage = Usage()
-        self.model = ""
+        self.model = model
         self.steps = 0
         self.calls: list[ToolFinished] = []
         self.dossier: Dossier | None = None
@@ -275,5 +276,6 @@ def investigate(
     budget: Budget | None = None,
     on_event: EventSink = ignore,
     clock: Callable[[], float] = time.monotonic,
+    model: str = "",
 ) -> Investigation:
-    return _Run(case, provider, registry, budget or Budget(), on_event, clock).run()
+    return _Run(case, provider, registry, budget or Budget(), on_event, clock, model).run()

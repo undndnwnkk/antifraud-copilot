@@ -94,8 +94,12 @@ export class Api {
     return this.request("POST", `/cases/${encodeURIComponent(id)}/investigate`);
   }
 
-  decide(id: string, action: Action, comment: string): Promise<Detail> {
-    return this.request("POST", `/cases/${encodeURIComponent(id)}/decision`, { action, comment });
+  decide(id: string, action: Action, comment: string, seenUpdatedAt: string): Promise<Detail> {
+    return this.request("POST", `/cases/${encodeURIComponent(id)}/decision`, {
+      action,
+      comment,
+      seen_updated_at: seenUpdatedAt,
+    });
   }
 }
 
