@@ -205,7 +205,7 @@ def test_replay_reproduces_the_run_without_services() -> None:
         Runner(),
     )
     templates = [BoundSqlTool(tool, Runner()) for tool in CATALOG]
-    replayed = replay_eval(result, templates)
+    replayed = replay_eval(result, templates).report
     assert [s.recommendation for s in replayed.scores] == ["likely_fraud", "likely_legit"]
     assert replayed.strict_accuracy == result.report.strict_accuracy
 
@@ -253,7 +253,7 @@ def test_replay_detects_changed_tool_arguments() -> None:
         update={"records": [first.model_copy(update={"tools": [altered]}), *result.records[1:]]}
     )
     templates = [BoundSqlTool(tool, Runner()) for tool in CATALOG]
-    replayed = replay_eval(tampered, templates)
+    replayed = replay_eval(tampered, templates).report
     assert replayed.scores[0].status == "failed"
     assert replayed.scores[1].status == "completed"
 

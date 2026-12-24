@@ -137,8 +137,8 @@ make eval-replay      # replays the recorded Claude run: no ClickHouse, Ollama o
 `eval-run` runs each case through the same loop as `agent investigate`, with the six SQL tools and
 `search_policies`; `search_similar_cases` is left out, so case memory cannot leak decisions into the
 eval. It records every model response and tool result in `evals/runs/<name>.json`. `eval-replay`
-feeds a recording back through the real loop, `Registry` and dossier validation, and fails if any
-case ends differently; CI runs it on four cases (`.github/workflows/agent-eval.yml`), and a unit
+feeds a recording back through the real loop, `Registry` and dossier validation, and fails if a
+case differs in verdict, evidence, risk score, text, steps, tool calls or tokens; CI runs it on four cases (`.github/workflows/agent-eval.yml`), and a unit
 test replays every committed recording.
 
 Metrics per run:

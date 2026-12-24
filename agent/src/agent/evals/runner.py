@@ -1,9 +1,11 @@
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from agent.dossier import Dossier
 from agent.evals.dataset import EVALS_DIR, EvalCase
 from agent.evals.metrics import CaseScore, EvalReport, build_report, score_case
 from agent.evals.recording import (
@@ -104,9 +106,35 @@ def run_eval(
     )
 
 
-def replay_eval(run: EvalRun, templates: Sequence[Tool]) -> EvalReport:
+class Replay(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    report: EvalReport
+    differences: dict[UUID, list[str]]
+
+
+def trace(investigation: Investigation) -> dict[str, object]:
+    dossier = investigation.dossier.model_dump(mode="json") if investigation.dossier else {}
+    return {
+        "status": investigation.status,
+        "steps": investigation.steps,
+        "tool calls": [
+            (call.name, call.is_error, call.ref, call.rows) for call in investigation.tool_calls
+        ],
+        "tokens": investigation.usage,
+        **{field: dossier.get(field) for field in Dossier.model_fields},
+    }
+
+
+def differences(recorded: Investigation, replayed: Investigation) -> list[str]:
+    before, after = trace(recorded), trace(replayed)
+    return [name for name in before if before[name] != after[name]]
+
+
+def replay_eval(run: EvalRun, templates: Sequence[Tool]) -> Replay:
     budget = Budget(max_steps=run.max_steps, max_seconds=run.max_seconds)
     scores: list[CaseScore] = []
+    changed: dict[UUID, list[str]] = {}
     for eval_case, record in zip(run.cases, run.records, strict=True):
         registry = registry_for(
             eval_case.case.scope(), replay_tools(templates, record), run.max_calls
@@ -119,6 +147,8 @@ def replay_eval(run: EvalRun, templates: Sequence[Tool]) -> EvalReport:
             investigation = record.investigation.model_copy(
                 update={"status": "failed", "dossier": None, "failure": f"replay: {err}"}
             )
+        if found := differences(record.investigation, investigation):
+            changed[record.case_id] = found
         replayed = score_case(eval_case, investigation)
         recorded = score_case(eval_case, record.investigation)
         scores.append(
@@ -129,7 +159,7 @@ def replay_eval(run: EvalRun, templates: Sequence[Tool]) -> EvalReport:
                 }
             )
         )
-    return build_report(run.model, scores)
+    return Replay(report=build_report(run.model, scores), differences=changed)
 
 
 def partial_path(name: str, directory: Path = RUNS_DIR) -> Path:
