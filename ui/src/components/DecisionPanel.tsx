@@ -8,13 +8,18 @@ interface Props {
   api: Api;
   detail: Detail;
   canDecide: boolean;
-  onChange: () => void;
+  onChange: (detail?: Detail) => void;
 }
 
 const ACTION_TEXT: Record<Action, string> = {
   approve: "Approve: the payment is legitimate",
   reject: "Reject: fraud confirmed",
 };
+
+const focusWhenShown = (element: HTMLElement | null) => element?.focus();
+
+const outcomeUnknown = (err: unknown) => err instanceof ApiError && (err.status === 0 || err.status >= 500);
+const caseMovedOn = (err: unknown) => err instanceof ApiError && err.status === 409;
 
 export function DecisionPanel({ api, detail, canDecide, onChange }: Props) {
   const [comment, setComment] = useState("");
@@ -47,16 +52,16 @@ export function DecisionPanel({ api, detail, canDecide, onChange }: Props) {
     );
   }
 
-  const run = async (work: () => Promise<unknown>) => {
+  const run = async (work: () => Promise<Detail | undefined>) => {
     setBusy(true);
     setError(null);
     try {
-      await work();
+      const updated = await work();
       setAsked(null);
-      onChange();
+      onChange(updated);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : String(err));
-      if (err instanceof ApiError && err.status === 409) {
+      if (caseMovedOn(err) || outcomeUnknown(err)) {
         setAsked(null);
         onChange();
       }
@@ -87,12 +92,11 @@ export function DecisionPanel({ api, detail, canDecide, onChange }: Props) {
           </button>
         </div>
       ) : (
-        <div className="confirm" role="alertdialog" aria-label="Confirm decision">
+        <div className="confirm" role="alertdialog" aria-label="Confirm decision" tabIndex={-1} ref={focusWhenShown}>
           <p>{ACTION_TEXT[pending]}?</p>
           <div className="actions">
             <button
               className={pending}
-              autoFocus
               disabled={busy}
               onClick={() => void run(() => api.decide(detail.id, pending, comment.trim(), detail.updated_at))}
             >
@@ -108,7 +112,7 @@ export function DecisionPanel({ api, detail, canDecide, onChange }: Props) {
       <button
         className="secondary"
         disabled={busy || detail.status === "queued"}
-        onClick={() => void run(() => api.requestInvestigation(detail.id))}
+        onClick={() => void run(() => api.requestInvestigation(detail.id).then(() => undefined))}
       >
         {detail.status === "queued"
           ? "The agent is on it"

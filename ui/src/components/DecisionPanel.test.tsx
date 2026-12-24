@@ -26,6 +26,33 @@ describe("DecisionPanel", () => {
     expect(onChange).toHaveBeenCalled();
   });
 
+  it("sends approve for Approve", async () => {
+    const api = fakeApi();
+    render(<DecisionPanel api={api} detail={detail()} canDecide onChange={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(screen.getByText("Approve: the payment is legitimate?")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(api.decide).toHaveBeenCalledWith(detail().id, "approve", "", detail().updated_at);
+  });
+
+  it("does not confirm when Enter is held on Approve", async () => {
+    const api = fakeApi();
+    render(<DecisionPanel api={api} detail={detail()} canDecide onChange={vi.fn()} />);
+    screen.getByRole("button", { name: "Approve" }).focus();
+    await userEvent.keyboard("{Enter>5/}");
+    expect(screen.getByRole("alertdialog")).toHaveFocus();
+    expect(api.decide).not.toHaveBeenCalled();
+  });
+
+  it("sends a decision once while the answer is on its way", async () => {
+    const api = fakeApi({ decide: vi.fn(() => new Promise(() => undefined)) });
+    render(<DecisionPanel api={api} detail={detail()} canDecide onChange={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: "Reject" }));
+    await userEvent.dblClick(screen.getByRole("button", { name: "Confirm" }));
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
+    expect(api.decide).toHaveBeenCalledTimes(1);
+  });
+
   it("can cancel a decision", async () => {
     const api = fakeApi();
     render(<DecisionPanel api={api} detail={detail()} canDecide onChange={vi.fn()} />);
