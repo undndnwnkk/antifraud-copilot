@@ -86,7 +86,7 @@ make migrate-create NAME=add_merchants   # new goose SQL migration in migrations
 
 - **Stack:** React 19, Vite, TypeScript strict (`noUncheckedIndexedAccess`), ESLint with `typescript-eslint` strict and the React hooks rules, Vitest + Testing Library. npm with a committed `package-lock.json`; exact versions. TypeScript stays on 6.x until `typescript-eslint` supports 7.
 - **Auth:** `oidc-client-ts` against realm `antifraud`, client `analyst-ui` (public, PKCE S256, redirect back to the origin). The user and the PKCE state live in `sessionStorage`; tokens renew with the refresh token, also after a reload with an expired access token. A 401 from the gateway signs the user out; a Keycloak error on the callback is shown on the sign-in screen. Roles shown in the UI come from the gateway's `GET /api/me`; the UI only hides what the server would refuse anyway.
-- **Settings:** `VITE_API_URL`, `VITE_OIDC_AUTHORITY`, `VITE_OIDC_CLIENT_ID`, read from the repo's `.env` (`envDir: ".."`). Everything `VITE_*` ends up in the browser bundle: never a secret.
+- **Settings:** `VITE_API_URL`, `VITE_OIDC_AUTHORITY`, `VITE_OIDC_CLIENT_ID`, read from the repo's `.env` (`envDir: ".."`). Everything `VITE_*` ends up in the browser bundle: never a secret. The build also writes nginx's `security-headers.inc` from them (`src/securityHeaders.ts`), so the CSP always allows the URLs the bundle calls.
 - **Money:** amounts arrive as integer kopecks; `formatKopecks` formats them with `BigInt`, never with float division. Columns named `*_kopecks` in tool results are formatted that way.
 - **Data loading:** in `useEffect` with an `active` flag and a `version` counter to reload, not by calling a state-setting function from the effect (the React hooks lint rule refuses that).
 
