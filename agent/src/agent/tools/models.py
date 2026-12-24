@@ -47,6 +47,13 @@ class ToolInput(BaseModel):
 
     @field_validator("at")
     @classmethod
+    def not_before_epoch(cls, at: datetime | None) -> datetime | None:
+        if at is not None and at < EPOCH:
+            raise ValueError("must not be earlier than 1970")
+        return at
+
+    @field_validator("at")
+    @classmethod
     def not_after_alert(cls, at: datetime | None, info: ValidationInfo) -> datetime | None:
         scope = scope_from(info)
         if at is not None and scope is not None and at > scope.at:
