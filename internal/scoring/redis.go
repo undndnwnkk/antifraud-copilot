@@ -5,6 +5,8 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -92,6 +94,19 @@ func boolArg(v bool) string {
 	return "0"
 }
 
+var brokenStateReplies = []string{
+	"WRONGTYPE Operation against a key",
+	"hash value is not an integer",
+	"value is not an integer or out of range",
+	"increment or decrement would overflow",
+}
+
+func brokenState(reply redis.Error) bool {
+	return slices.ContainsFunc(brokenStateReplies, func(cause string) bool {
+		return strings.Contains(reply.Error(), cause)
+	})
+}
+
 type Result struct {
 	Rules []Rule
 	Err   error
@@ -115,7 +130,7 @@ func (s *RedisState) Score(ctx context.Context, inputs []Input) ([]Result, error
 		raw, err := cmd.Text()
 		var reply redis.Error
 		switch {
-		case errors.As(err, &reply):
+		case errors.As(err, &reply) && brokenState(reply):
 			out[i] = Result{Err: fmt.Errorf("score payment %s: %w", inputs[i].PaymentID, err)}
 			continue
 		case err != nil:

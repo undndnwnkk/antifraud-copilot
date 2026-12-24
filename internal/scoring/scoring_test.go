@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -278,6 +279,65 @@ func TestBrokenStateSkipsOnlyThatPayment(t *testing.T) {
 	}
 	if results[0].Err == nil || results[1].Err != nil {
 		t.Fatalf("results = %+v", results)
+	}
+}
+
+type refusal string
+
+func (r refusal) Error() string { return string(r) }
+func (r refusal) RedisError()   {}
+
+type refusingHook struct {
+	reply refusal
+	left  int
+}
+
+func (h *refusingHook) DialHook(next redis.DialHook) redis.DialHook          { return next }
+func (h *refusingHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook { return next }
+
+func (h *refusingHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		if h.left == 0 {
+			return next(ctx, cmds)
+		}
+		h.left--
+		for _, cmd := range cmds {
+			cmd.SetErr(h.reply)
+		}
+		return h.reply
+	}
+}
+
+func TestRedisRefusingWritesDelaysAlertsButLosesNone(t *testing.T) {
+	for _, reply := range []refusal{
+		"OOM command not allowed when used memory > 'maxmemory'. script: 6f1e, on @user_script:25.",
+		"READONLY You can't write against a read only replica. script: 6f1e, on @user_script:25.",
+		"MISCONF Redis is configured to save RDB snapshots, but it's currently unable to persist to disk.",
+		"NOSCRIPT No matching script.",
+		"ERR max number of clients reached",
+	} {
+		name, _, _ := strings.Cut(string(reply), " ")
+		t.Run(name, func(t *testing.T) {
+			srv := miniredis.RunT(t)
+			rdb := redis.NewClient(&redis.Options{Addr: srv.Addr()})
+			t.Cleanup(func() { _ = rdb.Close() })
+			hook := &refusingHook{reply: reply, left: 2}
+			rdb.AddHook(hook)
+			pub := &memPublisher{}
+			svc := scoring.NewService(scoring.NewRedisState(rdb, 24*time.Hour), pub, quiet, fast)
+
+			records := make([]*kgo.Record, 0, 6)
+			for i := range 6 {
+				records = append(records, record(t, pay(i, 100, "purchase", nil)))
+			}
+			stats, err := svc.Process(context.Background(), records)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if hook.left != 0 || stats.Scored != 6 || stats.Skipped != 0 || len(pub.alerts) != 1 {
+				t.Errorf("refusals left %d, stats %+v, alerts %d; want 0, 6 scored, 1", hook.left, stats, len(pub.alerts))
+			}
+		})
 	}
 }
 
