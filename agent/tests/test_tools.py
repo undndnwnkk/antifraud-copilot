@@ -117,6 +117,14 @@ def test_at_after_the_alert_is_rejected() -> None:
     assert runner.calls == []
 
 
+def test_a_moment_utc_cannot_express_is_rejected() -> None:
+    runner = FakeRunner([VELOCITY_ROW])
+    outcome = Registry(runner, SCOPE).execute(call("velocity", at="0001-01-01T00:00:00+14:00"))
+    assert outcome.is_error
+    assert "must not be earlier than 1970" in outcome.text
+    assert runner.calls == []
+
+
 def test_earlier_at_is_passed_in_utc() -> None:
     runner = FakeRunner([VELOCITY_ROW])
     Registry(runner, SCOPE).execute(call("velocity", at="2026-11-20T05:00:00+03:00"))

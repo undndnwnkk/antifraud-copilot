@@ -1,6 +1,8 @@
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from typing import Literal, cast
 
+import httpx2
 from anthropic import Anthropic, APIError, omit
 from anthropic.types.beta import (
     BetaContentBlockParam,
@@ -18,6 +20,7 @@ from agent.llm.base import (
     Response,
     StopReason,
     StreamEvent,
+    StreamProgress,
     TextDelta,
     ToolCall,
     ToolCallStarted,
@@ -124,6 +127,36 @@ def from_anthropic(reply: BetaMessage) -> Response:
     )
 
 
+class DeadlineStream(httpx2.SyncByteStream):
+    def __init__(
+        self, inner: httpx2.SyncByteStream, max_seconds: float, clock: Callable[[], float]
+    ) -> None:
+        self._inner = inner
+        self._max_seconds = max_seconds
+        self._clock = clock
+        self._deadline = clock() + max_seconds
+
+    def __iter__(self) -> Iterator[bytes]:
+        for chunk in self._inner:
+            if self._clock() > self._deadline:
+                raise httpx2.ReadTimeout(f"the reply took longer than {self._max_seconds:g} s")
+            yield chunk
+
+    def close(self) -> None:
+        self._inner.close()
+
+
+def limit_reply_time(
+    max_seconds: float, clock: Callable[[], float] = time.monotonic
+) -> Callable[[httpx2.Response], None]:
+    def limit(response: httpx2.Response) -> None:
+        response.stream = DeadlineStream(
+            cast(httpx2.SyncByteStream, response.stream), max_seconds, clock
+        )
+
+    return limit
+
+
 class AnthropicProvider:
     def __init__(self, client: Anthropic, model_name: str, effort: Effort = "medium") -> None:
         self._client = client
@@ -141,8 +174,10 @@ class AnthropicProvider:
     ) -> Iterator[StreamEvent]:
         try:
             yield from self._stream(system, messages, tools)
-        except APIError as err:
+        except (APIError, httpx2.HTTPError) as err:
             raise LLMError(f"Anthropic request failed: {err}") from err
+        except ValueError as err:
+            raise LLMError(f"unreadable reply from Anthropic: {type(err).__name__}") from err
 
     def _create(self, system: str, messages: list[Message], tools: list[ToolSpec]) -> BetaMessage:
         return self._client.beta.messages.create(
@@ -176,5 +211,7 @@ class AnthropicProvider:
                     yield TextDelta(text=event.text)
                 elif event.type == "content_block_start" and event.content_block.type == "tool_use":
                     yield ToolCallStarted(id=event.content_block.id, name=event.content_block.name)
+                else:
+                    yield StreamProgress()
             reply = stream.get_final_message()
         yield Completed(response=from_anthropic(reply))

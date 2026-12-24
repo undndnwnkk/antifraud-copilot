@@ -13,6 +13,7 @@ from agent.llm.base import (
     LLMProvider,
     Message,
     Response,
+    StreamProgress,
     TextDelta,
     ThinkingDelta,
     ToolCall,
@@ -122,7 +123,8 @@ class _Run:
             try:
                 response = self.ask()
             except (LLMError, OutOfTimeError) as err:
-                return self.finish(str(err))
+                late = isinstance(err, LLMError) and self.out_of_time()
+                return self.finish(f"{self.time_failure()}: {err}" if late else str(err))
             self.usage += response.usage
             self.model = response.model or self.model
             self.add_cost(response)
@@ -161,7 +163,8 @@ class _Run:
                     return event.response
                 if self.out_of_time():
                     raise OutOfTimeError(self.time_failure())
-                self.on_event(event)
+                if not isinstance(event, StreamProgress):
+                    self.on_event(event)
         finally:
             close = getattr(stream, "close", None)
             if close is not None:

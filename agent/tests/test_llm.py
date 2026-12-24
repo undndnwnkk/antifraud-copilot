@@ -19,6 +19,7 @@ from agent.llm.base import (
     Completed,
     LLMError,
     Message,
+    StreamProgress,
     TextDelta,
     ToolCall,
     ToolCallStarted,
@@ -317,7 +318,8 @@ def test_stream_yields_text_tool_calls_and_final_response() -> None:
         TextDelta(text="velocity."),
         ToolCallStarted(id="toolu_1", name="velocity"),
     ]
-    (last,) = events[3:]
+    progress, last = events[3:]
+    assert progress == StreamProgress()
     assert isinstance(last, Completed)
     assert last.response.stop_reason == "tool_use"
     assert last.response.tool_calls == [

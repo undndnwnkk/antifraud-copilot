@@ -93,6 +93,12 @@ class ToolCallStarted(BaseModel):
     name: str
 
 
+class StreamProgress(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    kind: Literal["progress"] = "progress"
+
+
 class Completed(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -100,7 +106,7 @@ class Completed(BaseModel):
     response: Response
 
 
-type StreamEvent = TextDelta | ThinkingDelta | ToolCallStarted | Completed
+type StreamEvent = TextDelta | ThinkingDelta | ToolCallStarted | StreamProgress | Completed
 
 
 class LLMProvider(Protocol):
