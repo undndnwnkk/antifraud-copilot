@@ -16,6 +16,7 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 | 7 | Analyst UI: React + Vite, Keycloak Auth Code + PKCE, case queue, dossier with evidence data, approve / reject | #6 |
 | 8 | Images, Helm chart, kind cluster by Terraform, GitHub Actions CI | #7 |
 | 9 | Final README with diagrams, 5-minute start, demo and measurements; `make app-up`; resume draft | #8 |
+| 10 | Review of the whole project: Kafka and Redis failure handling, human review, LLM time limits, UI, CI and deploy fixes, most with a regression test | #9–#25 |
 
 ### Phase 3 in detail
 
@@ -65,7 +66,7 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 - [x] `ui/`: React 19 + Vite + TypeScript strict, `oidc-client-ts` sign-in with Auth Code + PKCE (client `analyst-ui`), tokens in `sessionStorage`, renewal with the refresh token, sign-out through Keycloak.
 - [x] Case queue by status with paging; case page with alert data, the agent's recommendation, scenario, risk, summary, evidence whose ref opens the tool result it rests on (payments the claim names are highlighted, `*_kopecks` columns shown as rubles with integer math), the agent's suggested checks, model, steps, time and cost; failed investigations say why.
 - [x] Decision panel: approve (legitimate) or reject (fraud) with a comment and a confirmation step, only for `analyst`; `auditor` reads only; ask the agent to investigate (again), and the page polls while the case is queued.
-- [x] 32 Vitest tests (sign-in callback once under StrictMode, Keycloak errors, sign-out return, refresh-token renewal, 401 handling, API client, money formatting, routing, decision flow, auditor without decision buttons, a fresh form per case, polling with fake timers, dossier with evidence data, queue filters); ESLint with type-aware rules (`no-floating-promises`, `no-misused-promises`); `make ui-lint ui-test ui-build`.
+- [x] 60 Vitest tests (sign-in callback once under StrictMode, Keycloak errors, sign-out return, refresh-token renewal, 401 handling, API client, money formatting, routing, decision flow, auditor without decision buttons, a fresh form per case, polling with fake timers, dossier with evidence data, queue filters); ESLint with type-aware rules (`no-floating-promises`, `no-misused-promises`); `make ui-lint ui-test ui-build`.
 - [x] Review fixes: per-case state reset on navigation, sign-in errors and the post-logout redirect handled, sign-out on 401, PKCE state in `sessionStorage`, error messages announced (`role="alert"`).
 - [x] Checked against the running stack on 2026-12-18 with a script that goes through the same steps as the browser: Keycloak refuses an authorization request without PKCE and a code with a wrong verifier (`invalid_grant`), gives tokens and a refresh token for the right verifier with CORS for `http://localhost:5173`; the gateway answers the preflight and `GET /api/me` and the queue with that token. A visual check in a browser was not done: the browser extension was not connected.
 
@@ -92,7 +93,7 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 
 | setup | steps | time |
 |---|---|---|
-| fresh GitHub runner, one CI run on main (integration job; images job in parallel) | `make up` 68 s, `make migrate` 37 s (builds goose first); building all images 73 s | about 3 minutes summed; generator dependencies not measured |
+| fresh GitHub runner, one CI run on main (integration job; images job in parallel) | `make up` 68 s, `make migrate` 37 s (builds goose first); building all images 73 s | 178 s summed; four successful runs on `main` up to 2026-12-25 took 178–237 s; starting the services and generator dependencies not measured |
 | this laptop, images present, containers stopped | `make up` 29 s, `make migrate` 0 s, `make app-up` 17 s, `make gen GEN_ARGS="--sink kafka"` 2 s | 49 s wall time (steps round to 48 s); 1,229 cases in case-api after it |
 
 ### Demo through the whole system (2026-12-18)
@@ -142,7 +143,7 @@ Same 12 cases and tools. qwen3:8b runs through Ollama on the integrated GPU (Rad
 | input / output tokens | 218,608 / 23,443 | 69,555 / 17,017 | 246,130 / 9,327 |
 | cost | $0.9764 | electricity only | electricity only |
 
-- With thinking, 9 of 12 cases hit the 600 s request limit: the second turn carries about 6k tokens of tool results and the model then thinks for about 800 tokens at about 3.5 tokens/s.
+- With thinking, 8 of 12 cases hit the 600 s request limit and 1 stopped with a read timeout: the second turn carries about 6k tokens of tool results and the model then thinks for about 800 tokens at about 3.5 tokens/s.
 - Without thinking, 5 cases stopped with no streamed chunk for 300 s (prompt processing of the tool results) and 2 used up the 1200 s budget. Of the 5 dossiers, 4 are `likely_legit` (3 right, 1 an ATO episode); the fifth is `needs_review` / card_testing on a card testing episode. Only the ATO dossier cited any payment of the fraud episode (a third of them).
 - Conclusion: on this hardware an 8B local model is neither fast nor accurate enough to investigate; it stays an option for offline development of the loop, and the agent runs on Claude. A larger local model or a discrete GPU needs its own run.
 
@@ -211,7 +212,14 @@ Setup: `claude-opus-5-5`, effort `medium`, automatic prompt caching, default dat
 
 ## Left
 
-- Nothing planned; open items are the simplifications below.
+Known limits, found or confirmed by the review in phase 10:
+
+- Two ingest instances can store the same batch twice if a rebalance happens while the first one still works on it (longer than the 60 s rebalance timeout). The lookup before the insert does not close that window; a deduplication token or `ReplacingMergeTree` would.
+- The agent is evaluated on 12 `amount_spike` alerts only. `burst` and `new_device_at_night` need new cases and a paid run.
+- An analyst's comment gets into case memory and from there into the context of other clients' investigations. Only the prompt tells the model to treat it as data.
+- The cost of a case is too low when an answer is cut off or a fallback model takes over.
+- Changing `EMBED_MODEL` reindexes the policies but not case memory.
+- A token signed with an unknown key waits up to 30 s for the JWKS refresh before it is refused.
 
 ## Simplifications
 
@@ -220,7 +228,7 @@ Setup: `claude-opus-5-5`, effort `medium`, automatic prompt caching, default dat
 - Tool calls of one turn run one after another, not in parallel: `Registry` numbers refs in call order, and each query takes about 10 ms. The ClickHouse client itself runs without sessions and takes concurrent queries (the MCP server relies on it).
 - The fixture case store (JSON files) stays for the CLI and the evals; the running system uses case-api. The worker keeps its LangGraph checkpoints in a local SQLite file: a restarted worker without it still remembers decided cases, but needs a new investigation request for a case it lost.
 - The outbox lives in case-api, not in ingest: ingest writes to ClickHouse, which has no transactions to share with an outbox table. Ingest gets idempotency and a DLQ instead.
-- Published outbox rows are never deleted (`case_api` has no `DELETE`); a cleanup job is left for later. The relay keeps per-case event order with one case-api instance; several relays could interleave the batches of one case.
+- Published outbox rows are never deleted (`case_api` has no `DELETE`); a cleanup job is left for later. Several case-api replicas keep per-case event order: a Postgres advisory lock lets one relay publish at a time.
 - Case lists page with `limit` and `offset`, not a cursor.
 - ClickHouse writes the source rows of an insert before it pushes them to `client_daily_mv`. If the push fails, ingest's retry finds the ids stored and skips them, so `client_daily` can miss rows. It happened once, while the `ingest` user lacked `SELECT`; with the grant fixed the counts match.
 - The payment event carries the client's time zone (`client_timezone`) instead of scoring looking up a client registry; scoring's state expires 90 days after the last payment of a client (wall clock), the rules themselves use payment time.

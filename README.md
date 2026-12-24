@@ -1,5 +1,9 @@
 # antifraud-copilot
 
+[![ci](https://github.com/undndnwnkk/antifraud-copilot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/undndnwnkk/antifraud-copilot/actions/workflows/ci.yml)
+[![agent-eval](https://github.com/undndnwnkk/antifraud-copilot/actions/workflows/agent-eval.yml/badge.svg?branch=main)](https://github.com/undndnwnkk/antifraud-copilot/actions/workflows/agent-eval.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A fintech antifraud system with an AI investigator. Synthetic card payments stream through Kafka into Go
 services that store and score them in real time. An alert becomes a case; on an analyst's request a Python agent
 built on LangGraph and Claude investigates it. The agent runs read-only SQL over the client's history, searches
@@ -7,11 +11,16 @@ fraud policies (RAG) and similar decided cases, and writes a dossier in which ev
 behind it. **The decision is always made by a human analyst** (approve / reject); the agent and the rules only
 suggest.
 
+![Case page: the agent's dossier, the payments behind a claim, and the analyst's decision panel](docs/images/case.png)
+
+*Case `5db29b89` with the dossier from the recorded Claude eval run. E1 is open: the payments the claim names are
+highlighted in the query result.*
+
 **Results, measured on a laptop** (details in [Measurements](#measurements)):
 
-- **Agent accuracy:** Claude investigates a case in a median of 18.4 s for about $0.08. On 12 cases labelled from
-  ground truth: strict accuracy 0.92, every fraud case flagged, evidence recall 1.00. The same tools with a local
-  `qwen3:8b` got 0.25.
+- **Agent accuracy:** Claude investigates a case in a median of 18.4 s for about $0.08. In one run on 12
+  cases labelled from ground truth: strict accuracy 0.92 (11 of 12), every fraud case flagged, evidence recall
+  1.00. The same tools with a local `qwen3:8b` got 0.25.
 - **Streaming scoring:** reproduces the reference detector exactly, 1,229 of 1,229 alerts on 63,793 payments, at
   about 31,000 payments/s. Ingest replays the whole topic with 0 duplicates.
 - **End to end:** an analyst presses "investigate" and the dossier is in case-api 25.6 s later (Claude,
@@ -86,10 +95,10 @@ make gen GEN_ARGS="--sink kafka"   # 63,793 payments → Kafka → ClickHouse; 1
 Open http://localhost:5173 and sign in as `analyst` (password `analyst`, from `.env`); `auditor` can only read.
 `make smoke` checks every piece of infra and the gateway's JWT handling.
 
-**How long it takes.** These are steps measured in one CI run on a fresh GitHub runner, summed, not one timed
-start: pulling and starting the infra took 68 s, the migrations 37 s (goose is built first), and building every
-service image 73 s in a parallel job. That is about 3 minutes, plus installing the generator's dependencies,
-which was not measured. On this laptop with the images present, `make up`, `migrate`, `app-up` and `gen` took
+**How long it takes.** These are steps measured in CI on fresh GitHub runners, summed, not one timed start. In the
+fastest of four runs on `main`, pulling and starting the infra took 68 s, the migrations 37 s (goose is built
+first), and building every service image 73 s in a parallel job: 178 s. The slowest took 237 s. So expect 3 to 4
+minutes, plus starting the services and installing the generator's dependencies, which were not measured. On this laptop with the images present, `make up`, `migrate`, `app-up` and `gen` took
 29 s, 0 s, 17 s and 2 s.
 
 **For the agent** you also need:
@@ -101,6 +110,10 @@ Then `make worker` takes investigation requests. Each one costs about $0.08, and
 `AGENT_WORKER_MAX_INVESTIGATIONS` (default 10).
 
 ## Demo
+
+![Queue of cases in review with the agent's suggestion and risk](docs/images/queue.png)
+
+*The 12 eval cases in review, with the dossiers from the recorded run.*
 
 1. **Pick a case.** In the UI, the *New* tab lists the cases scoring raised. Open case `5db29b89`: an
    `amount_spike` at 01:01 UTC on 2026-11-25, one of the account takeover episodes in the eval set.
@@ -152,6 +165,9 @@ machine is a laptop with a Ryzen 5 7535HS, 15 GB of RAM and an integrated GPU
 | median / max seconds per case | 18.4 / 31.5 | 501 / 1237 |
 | cost, 12 cases | $0.98 | — |
 
+This is a small set and one run: one case is 8 points of accuracy. All 12 alerts come from the `amount_spike` rule,
+so the agent is not evaluated on `burst` and `new_device_at_night` yet.
+
 The recording is replayed in CI without an API key. The agent's six SQL tools take 4–10 ms median per query on a
 merged table of 1,011,939 payments, 5–27 ms right after loading ([benchmarks](docs/benchmarks.md)). The retrieval eval of the policy search gives recall@3 1.00
 and MRR 0.96 on 24 queries (8 of them in Russian); a query takes 209 ms median, including the embedding on CPU.
@@ -165,6 +181,9 @@ and MRR 0.96 on 24 queries (8 of them in Russian); a query takes 209 ms median, 
 | scoring | about 31,400 payments/s after the first batch |
 | scoring vs the generator's offline detector | 1,229 vs 1,229 alerts, 0 missing, 0 extra; a second seeded set: 248 of 248 |
 | case-api | 1,229 alerts → 1,229 cases |
+
+The rules are simple and noisy: they catch 9 of the 10 fraud episodes, but only 41 of the 1,229 alerts (3.3%) are
+on fraud payments. Telling them apart is what the agent and the analyst are for.
 
 **Deploy:**
 
@@ -184,7 +203,8 @@ and MRR 0.96 on 24 queries (8 of them in Russian); a query takes 209 ms median, 
   their origin. While Redis refuses writes (out of memory, a read-only replica), scoring retries the batch. A payment
   whose own state in Redis is broken is logged and skipped, so its alert is lost.
 - **Transactional outbox:** every case change and its event are written in one Postgres transaction; a relay
-  publishes the events.
+  publishes the events. A Postgres advisory lock lets one relay work at a time, so the events of a case keep their
+  order with several replicas.
 - **Least privilege:**
   - the agent reads ClickHouse as `agent_ro` (readonly profile, quota, no access to the ground-truth database);
   - ingest, case-api and the knowledge base each have their own users;
@@ -244,7 +264,7 @@ and `UI_PORT`; the UI image is built for the gateway and Keycloak URLs in `VITE_
 | `migrations/` | goose migrations for ClickHouse, the knowledge base and cases |
 | `deploy/` | compose, ClickHouse users, Keycloak realm, Dockerfiles, Helm chart, Terraform |
 | `api/` | REST and event contracts |
-| `docs/` | progress and measurements, benchmarks |
+| `docs/` | progress and measurements, benchmarks, screenshots |
 
 Upgrading an older local setup: if the volumes are from before phase 6, run `make up cases-db migrate`. After
 changing database credentials in `.env`, run `make clean && make up && make migrate`; this deletes the volumes.
@@ -262,5 +282,10 @@ Commands: `make help`. Conventions for contributors and AI assistants: [CLAUDE.m
 - ✅ 7 Analyst UI with Keycloak PKCE
 - ✅ 8 Images, Helm, kind via Terraform, GitHub Actions
 - ✅ 9 This README, demo, measurements
+- ✅ 10 Review of the whole project: 17 pull requests, most with a regression test
 
 What was simplified and what is left: [docs/PROGRESS.md](docs/PROGRESS.md).
+
+## License
+
+[MIT](LICENSE)
