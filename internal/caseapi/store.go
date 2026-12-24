@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -214,19 +215,40 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Detail, error) {
 	return d, err
 }
 
-func lockOpen(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
-	var status Status
-	err := tx.QueryRow(ctx, `SELECT status FROM cases WHERE id = $1 FOR UPDATE`, id).Scan(&status)
+type openCase struct {
+	status    Status
+	updatedAt time.Time
+}
+
+func lockOpen(ctx context.Context, tx pgx.Tx, id uuid.UUID) (openCase, error) {
+	var c openCase
+	err := tx.QueryRow(ctx, `SELECT status, updated_at FROM cases WHERE id = $1 FOR UPDATE`, id).Scan(&c.status, &c.updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound
+		return openCase{}, ErrNotFound
 	}
 	if err != nil {
-		return fmt.Errorf("lock case %s: %w", id, err)
+		return openCase{}, fmt.Errorf("lock case %s: %w", id, err)
 	}
-	if status == StatusApproved || status == StatusRejected {
-		return ErrDecided
+	if c.status == StatusApproved || c.status == StatusRejected {
+		return openCase{}, ErrDecided
 	}
-	return nil
+	return c, nil
+}
+
+func refusedData(err error) error {
+	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, dataException) {
+		return fmt.Errorf("%w: Postgres cannot store it: %s", ErrInvalid, pgErr.Message)
+	}
+	return err
+}
+
+func sameInvestigation(ctx context.Context, tx pgx.Tx, id uuid.UUID, inv Investigation) (bool, error) {
+	var same bool
+	err := tx.QueryRow(ctx, `SELECT body = $2 FROM investigations WHERE case_id = $1`, id, inv.Body).Scan(&same)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, fmt.Errorf("compare investigation of case %s: %w", id, refusedData(err))
+	}
+	return same, nil
 }
 
 func setStatus(ctx context.Context, tx pgx.Tx, id uuid.UUID, status Status) error {
@@ -239,7 +261,7 @@ func setStatus(ctx context.Context, tx pgx.Tx, id uuid.UUID, status Status) erro
 func (s *Store) RequestInvestigation(ctx context.Context, id uuid.UUID, by string) (Summary, error) {
 	var c Summary
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		if err := lockOpen(ctx, tx, id); err != nil {
+		if _, err := lockOpen(ctx, tx, id); err != nil {
 			return err
 		}
 		if err := setStatus(ctx, tx, id, StatusQueued); err != nil {
@@ -257,7 +279,19 @@ func (s *Store) RequestInvestigation(ctx context.Context, id uuid.UUID, by strin
 func (s *Store) SaveInvestigation(ctx context.Context, id uuid.UUID, inv Investigation) (Summary, error) {
 	var c Summary
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		if err := lockOpen(ctx, tx, id); err != nil {
+		open, err := lockOpen(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if open.status != StatusQueued {
+			same, err := sameInvestigation(ctx, tx, id, inv)
+			if err != nil {
+				return err
+			}
+			if !same {
+				return ErrNotQueued
+			}
+			c, err = summary(ctx, tx, id)
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO investigations (case_id, status, recommendation, scenario, risk_score, model, body)
@@ -266,15 +300,11 @@ func (s *Store) SaveInvestigation(ctx context.Context, id uuid.UUID, inv Investi
 				scenario = excluded.scenario, risk_score = excluded.risk_score, model = excluded.model,
 				body = excluded.body, created_at = now()`,
 			id, inv.Status, inv.Recommendation, inv.Scenario, inv.RiskScore, inv.Model, inv.Body); err != nil {
-			if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, dataException) {
-				return fmt.Errorf("%w: investigation cannot be stored: %s", ErrInvalid, pgErr.Message)
-			}
-			return fmt.Errorf("save investigation of case %s: %w", id, err)
+			return fmt.Errorf("save investigation of case %s: %w", id, refusedData(err))
 		}
 		if err := setStatus(ctx, tx, id, StatusInReview); err != nil {
 			return err
 		}
-		var err error
 		if c, err = summary(ctx, tx, id); err != nil {
 			return err
 		}
@@ -285,8 +315,12 @@ func (s *Store) SaveInvestigation(ctx context.Context, id uuid.UUID, inv Investi
 
 func (s *Store) Decide(ctx context.Context, id uuid.UUID, analyst string, in DecisionInput) (Detail, error) {
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		if err := lockOpen(ctx, tx, id); err != nil {
+		open, err := lockOpen(ctx, tx, id)
+		if err != nil {
 			return err
+		}
+		if in.SeenUpdatedAt != nil && !in.SeenUpdatedAt.Equal(open.updatedAt) {
+			return ErrChanged
 		}
 		var dec Decision
 		if err := tx.QueryRow(ctx, `INSERT INTO decisions (case_id, action, analyst, comment) VALUES ($1, $2, $3, $4)

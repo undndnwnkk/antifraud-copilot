@@ -1,15 +1,23 @@
+import argparse
+import io
 import json
 from collections.abc import Callable
+from types import SimpleNamespace
+from typing import cast
 from uuid import UUID
 
 import httpx
 import pytest
+from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import SecretStr
 
-from agent.case import Decision
+from agent.app import App
+from agent.case import Case, Decision
 from agent.case_api import ApiCaseStore, CaseApiError, CaseRefusedError, TokenSource
+from agent.cli import EXIT_ERROR, cmd_investigate
+from agent.graph import build_graph
 from agent.llm.base import Usage
-from agent.loop import Investigation
+from agent.loop import EventSink, Investigation
 from agent.store import CaseAlreadyDecidedError, CaseNotFoundError
 
 CASE_ID = UUID(int=7)
@@ -210,3 +218,20 @@ def test_a_keycloak_username_of_any_allowed_length_can_decide() -> None:
     store = make(lambda _: httpx.Response(200, json=body), Keycloak())
     stored = store.get_decision(CASE_ID)
     assert stored is not None and stored.analyst == "a" * 255
+
+
+@pytest.mark.parametrize("status", ["new", "in_review"])
+def test_cli_does_not_pay_for_a_dossier_case_api_would_refuse(status: str) -> None:
+    def api(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=CASE | {"status": status})
+
+    def investigator(case: Case, on_event: EventSink) -> Investigation:
+        raise AssertionError("the investigation ran")
+
+    store = make(api, Keycloak())
+    graph = build_graph(store, investigator, InMemorySaver())
+    app = cast(App, SimpleNamespace(store=store, graph=graph))
+    out = io.StringIO()
+
+    assert cmd_investigate(app, argparse.Namespace(case_id=CASE_ID), out) == EXIT_ERROR
+    assert f"is {status}: an analyst has to ask for it first" in out.getvalue()
