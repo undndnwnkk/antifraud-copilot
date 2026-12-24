@@ -42,7 +42,7 @@ make smoke                 # end-to-end check of infra + gateway, needs make up
 make clean                 # stops infra and DELETES its volumes
 make py-lint py-test       # Python, every project in PY_DIRS (generator, agent): ruff + mypy, pytest
 make py-fmt                # Python: ruff --fix + ruff format
-make py-test-integration   # Python tests marked integration, needs make up, make migrate and make gen
+make py-test-integration   # Python tests marked integration, needs make up, make migrate, make gen and Ollama with bge-m3; OLLAMA=0 skips the tests that embed
 make py-test-llm           # agent end to end against the real LLM, costs money; needs ANTHROPIC_API_KEY too
 make gen                   # generate payments into ClickHouse, needs make up; GEN_ARGS="--seed 7 --dry-run"
 make gen GEN_ARGS="--sink kafka"   # same payments through Kafka; needs ingest (and scoring, case-api) running

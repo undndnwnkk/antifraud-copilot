@@ -55,7 +55,8 @@ addopts = [
     "not integration and not llm",
 ]
 markers = [
-    "integration: needs make up migrate gen index-knowledge and ollama with bge-m3; make py-test-integration",
+    "integration: needs make up migrate gen; make py-test-integration",
+    "ollama: needs ollama serve with bge-m3; make py-test-integration OLLAMA=0 skips them",
     "llm: calls the real LLM and costs money; needs make up migrate gen; make py-test-llm",
 ]
 
