@@ -9,14 +9,17 @@ function manager(user: unknown = null) {
   const events = {
     addUserLoaded: vi.fn(),
     addUserSignedOut: vi.fn(),
+    addAccessTokenExpiring: vi.fn(),
     addAccessTokenExpired: vi.fn(),
     removeUserLoaded: vi.fn(),
     removeUserSignedOut: vi.fn(),
+    removeAccessTokenExpiring: vi.fn(),
     removeAccessTokenExpired: vi.fn(),
   };
   return {
     events,
     getUser: vi.fn(() => Promise.resolve(user)),
+    removeUser: vi.fn(() => Promise.resolve()),
     signinRedirect: vi.fn(() => Promise.resolve()),
     signoutRedirect: vi.fn(() => Promise.resolve()),
   } as unknown as UserManager;
@@ -33,5 +36,6 @@ describe("App", () => {
   it("treats an expired session as signed out", async () => {
     render(<App manager={manager({ expired: true, access_token: "old" })} />);
     expect(await screen.findByRole("button", { name: "Sign in with Keycloak" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

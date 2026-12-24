@@ -1,7 +1,7 @@
-import type { User, UserManager } from "oidc-client-ts";
+import { ErrorResponse, type User, type UserManager } from "oidc-client-ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { completeSignIn, isCallback } from "./auth";
+import { completeSignIn, currentUser, isCallback } from "./auth";
 
 function manager(overrides: Partial<Record<keyof UserManager, unknown>> = {}): UserManager {
   return {
@@ -12,6 +12,8 @@ function manager(overrides: Partial<Record<keyof UserManager, unknown>> = {}): U
     ...overrides,
   } as unknown as UserManager;
 }
+
+const expired = { expired: true, refresh_token: "r" } as unknown as User;
 
 function visit(path: string) {
   window.history.replaceState({}, "", path);
@@ -57,16 +59,40 @@ describe("completeSignIn", () => {
   });
 
   it("renews an expired session with the refresh token", async () => {
-    const m = manager({ getUser: vi.fn(() => Promise.resolve({ expired: true } as unknown as User)) });
+    const m = manager({ getUser: vi.fn(() => Promise.resolve(expired)) });
     await expect(completeSignIn(m)).resolves.toMatchObject({ access_token: "new" });
   });
 
-  it("signs out when renewal fails", async () => {
+  it("signs out when Keycloak refuses the refresh token", async () => {
     const m = manager({
-      getUser: vi.fn(() => Promise.resolve({ expired: true } as unknown as User)),
-      signinSilent: vi.fn(() => Promise.reject(new Error("login_required"))),
+      getUser: vi.fn(() => Promise.resolve(expired)),
+      signinSilent: vi.fn(() => Promise.reject(new ErrorResponse({ error: "invalid_grant" }))),
     });
     await expect(completeSignIn(m)).resolves.toBeNull();
     expect(m.removeUser).toHaveBeenCalled();
+  });
+});
+
+describe("currentUser", () => {
+  it("renews once for requests that find the token expired together", async () => {
+    const m = manager({ getUser: vi.fn(() => Promise.resolve(expired)) });
+    const users = await Promise.all([currentUser(m), currentUser(m), currentUser(m)]);
+    expect(users.map((user) => user?.access_token)).toEqual(["new", "new", "new"]);
+    expect(m.signinSilent).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the session when Keycloak only does not answer", async () => {
+    const m = manager({
+      getUser: vi.fn(() => Promise.resolve(expired)),
+      signinSilent: vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    });
+    await expect(currentUser(m)).rejects.toThrow("Failed to fetch");
+    expect(m.removeUser).not.toHaveBeenCalled();
+  });
+
+  it("ends a session without a refresh token", async () => {
+    const m = manager({ getUser: vi.fn(() => Promise.resolve({ expired: true } as unknown as User)) });
+    await expect(currentUser(m)).resolves.toBeNull();
+    expect(m.signinSilent).not.toHaveBeenCalled();
   });
 });
