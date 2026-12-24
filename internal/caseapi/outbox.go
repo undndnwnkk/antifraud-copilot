@@ -14,6 +14,8 @@ import (
 const (
 	HeaderEventID   = "event-id"
 	HeaderEventType = "event-type"
+
+	relayLock = 0x6f7574626f78
 )
 
 type Relay struct {
@@ -64,6 +66,14 @@ func (r *Relay) PublishBatch(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	var alone bool
+	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, int64(relayLock)).Scan(&alone); err != nil {
+		return 0, fmt.Errorf("lock outbox: %w", err)
+	}
+	if !alone {
+		return 0, nil
+	}
 
 	rows, err := tx.Query(ctx, `SELECT id, topic, key, event_type, payload FROM outbox
 		WHERE published_at IS NULL ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED`, r.batch)

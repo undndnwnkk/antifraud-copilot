@@ -115,7 +115,7 @@ make migrate-create NAME=add_merchants   # new goose SQL migration in migrations
 - **Scoring rules** must stay identical to `generator/src/generator/alerts.py` (`amount_spike`, `new_device_at_night`, `burst`): the generator's offline alerts are the reference, and a Kafka run must reproduce them exactly.
 - **case-api** owns the `cases` database: tables `cases`, `investigations`, `decisions`, `outbox`. Every state change writes its event to `outbox` in the same transaction; the relay publishes it (`FOR UPDATE SKIP LOCKED`) with header `event-id`. It connects as `CASE_API_DB_USER` (`SELECT, INSERT, UPDATE`, decisions insert-only); migrations run as `POSTGRES_USER`.
 - **Statuses:** `new` → `queued` (analyst asked, or `AUTO_INVESTIGATE=true`) → `in_review` (dossier attached) → `approved` / `rejected` (analyst). An analyst may decide from any open status, with or without a dossier. Only the `analyst` role can decide, and never a token that also carries `agent`; the `agent` role can only read and attach dossiers. The worker investigates only `queued` cases.
-- **One relay per case-api.** With several case-api replicas the outbox relays could interleave the events of one case (`SKIP LOCKED`); run one until that is solved.
+- **One relay at a time.** Each case-api replica runs a relay, but `PublishBatch` first takes a Postgres advisory lock for its transaction; the others skip their turn. So the events of one case stay in order with several replicas and while a deploy runs the old and the new pod together.
 
 ## Auth (Keycloak)
 
