@@ -15,7 +15,7 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 | 6 | Go services ingest, scoring, case-api, gateway; generator to Kafka; Keycloak realm import; agent worker on case-api with client credentials | #5 |
 | 7 | Analyst UI: React + Vite, Keycloak Auth Code + PKCE, case queue, dossier with evidence data, approve / reject | #6 |
 | 8 | Images, Helm chart, kind cluster by Terraform, GitHub Actions CI | #7 |
-| 9 | Final README with diagrams, 5-minute start, demo and measurements; `make app-up`; resume draft | #8 |
+| 9 | Final README with diagrams, 5-minute start, demo and measurements; `make app-up` | #8 |
 | 10 | Review of the whole project: Kafka and Redis failure handling, human review, LLM time limits, UI, CI and deploy fixes, most with a regression test | #9–#25 |
 
 ### Phase 3 in detail
@@ -85,7 +85,7 @@ What is done, what was measured, what is left. Numbers here are real runs only, 
 ### Phase 9 in detail
 
 - [x] `make app-up` (`deploy/compose/app.yml`): the four Go services and the UI in Docker next to the compose infra, read-only, no capabilities, memory limits, only their own secrets; gateway on :8080, UI on :5173.
-- [x] Final README: architecture and case-lifecycle diagrams, a 5-minute start with measured times, a demo, the measurements, design notes; resume lines in [resume.md](resume.md).
+- [x] Final README: architecture and case-lifecycle diagrams, a 5-minute start with measured times, a demo, the measurements, design notes.
 
 ## Measurements
 
