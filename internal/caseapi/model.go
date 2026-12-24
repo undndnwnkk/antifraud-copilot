@@ -29,9 +29,11 @@ const (
 )
 
 var (
-	ErrNotFound = errors.New("case not found")
-	ErrDecided  = errors.New("case already decided")
-	ErrInvalid  = errors.New("invalid input")
+	ErrNotFound  = errors.New("case not found")
+	ErrDecided   = errors.New("case already decided")
+	ErrChanged   = errors.New("the case changed since you opened it, read it again before deciding")
+	ErrNotQueued = errors.New("nobody asked for an investigation of this case")
+	ErrInvalid   = errors.New("invalid input")
 
 	rules           = map[string]bool{"amount_spike": true, "new_device_at_night": true, "burst": true}
 	recommendations = map[string]bool{"likely_fraud": true, "needs_review": true, "likely_legit": true}
@@ -103,8 +105,9 @@ type Detail struct {
 }
 
 type DecisionInput struct {
-	Action  string `json:"action"`
-	Comment string `json:"comment"`
+	Action        string     `json:"action"`
+	Comment       string     `json:"comment"`
+	SeenUpdatedAt *time.Time `json:"seen_updated_at"`
 }
 
 func (d DecisionInput) Validate() error {

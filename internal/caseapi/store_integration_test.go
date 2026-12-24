@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -173,6 +174,89 @@ func TestCaseLifecycle(t *testing.T) {
 	all, err := s.List(ctx, "", 10, 0)
 	if err != nil || len(all) != 2 {
 		t.Errorf("all cases = %d, %v", len(all), err)
+	}
+}
+
+func dossier(t *testing.T, id uuid.UUID, recommendation string) caseapi.Investigation {
+	t.Helper()
+	inv, err := caseapi.ParseInvestigation(id, []byte(strings.Replace(investigationBody(id), "likely_fraud", recommendation, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return inv
+}
+
+func TestDossierIsTakenOnlyWhenSomeoneAskedForIt(t *testing.T) {
+	s := scratchStore(t)
+	ctx := context.Background()
+	a := alert("burst")
+	if _, err := s.CreateFromAlerts(ctx, []caseapi.Alert{a}, false); err != nil {
+		t.Fatal(err)
+	}
+	first, second := dossier(t, a.AlertID, "likely_legit"), dossier(t, a.AlertID, "likely_fraud")
+
+	if _, err := s.SaveInvestigation(ctx, a.AlertID, first); !errors.Is(err, caseapi.ErrNotQueued) {
+		t.Errorf("a dossier for a new case: %v, want ErrNotQueued", err)
+	}
+	if _, err := s.RequestInvestigation(ctx, a.AlertID, "anna"); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.SaveInvestigation(ctx, a.AlertID, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeated, err := s.SaveInvestigation(ctx, a.AlertID, first)
+	if err != nil || !repeated.UpdatedAt.Equal(saved.UpdatedAt) {
+		t.Errorf("the same dossier sent again: %+v, %v; want no change and no error", repeated, err)
+	}
+	if _, err := s.SaveInvestigation(ctx, a.AlertID, second); !errors.Is(err, caseapi.ErrNotQueued) {
+		t.Errorf("another dossier while the case is in review: %v, want ErrNotQueued", err)
+	}
+	d, err := s.Get(ctx, a.AlertID)
+	if err != nil || *d.Recommendation != "likely_legit" {
+		t.Errorf("stored dossier says %s, %v", *d.Recommendation, err)
+	}
+	want := []string{caseapi.EventCreated, caseapi.EventInvestigationRequested, caseapi.EventInvestigated}
+	if got := outboxTypes(t, s, a.AlertID); !slices.Equal(got, want) {
+		t.Errorf("outbox = %v, want %v", got, want)
+	}
+}
+
+func TestDecisionIsRefusedWhenTheCaseChangedSinceItWasRead(t *testing.T) {
+	s := scratchStore(t)
+	ctx := context.Background()
+	a := alert("burst")
+	if _, err := s.CreateFromAlerts(ctx, []caseapi.Alert{a}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveInvestigation(ctx, a.AlertID, dossier(t, a.AlertID, "likely_legit")); err != nil {
+		t.Fatal(err)
+	}
+	seen, err := s.Get(ctx, a.AlertID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RequestInvestigation(ctx, a.AlertID, "boris"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveInvestigation(ctx, a.AlertID, dossier(t, a.AlertID, "likely_fraud")); err != nil {
+		t.Fatal(err)
+	}
+
+	stale := caseapi.DecisionInput{Action: "approve", SeenUpdatedAt: &seen.UpdatedAt}
+	if _, err := s.Decide(ctx, a.AlertID, "anna", stale); !errors.Is(err, caseapi.ErrChanged) {
+		t.Fatalf("approving a dossier the analyst never saw: %v, want ErrChanged", err)
+	}
+	fresh, err := s.Get(ctx, a.AlertID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.DecisionInfo != nil {
+		t.Fatalf("a refused decision was stored: %+v", fresh.DecisionInfo)
+	}
+	decided, err := s.Decide(ctx, a.AlertID, "anna", caseapi.DecisionInput{Action: "reject", SeenUpdatedAt: &fresh.UpdatedAt})
+	if err != nil || decided.Status != caseapi.StatusRejected {
+		t.Errorf("deciding on the current dossier: %+v, %v", decided, err)
 	}
 }
 

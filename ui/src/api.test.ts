@@ -19,11 +19,15 @@ describe("Api", () => {
   it("posts a decision as JSON", async () => {
     const fetcher = vi.fn<typeof fetch>(() => Promise.resolve(respond(200, {})));
     const api = new Api("http://gateway/api", () => Promise.resolve("t"), fetcher);
-    await api.decide("abc", "reject", "client confirmed");
+    await api.decide("abc", "reject", "client confirmed", "2026-12-17T21:00:00.123456Z");
     const [url, init] = fetcher.mock.calls[0] ?? [];
     expect(url).toBe("http://gateway/api/cases/abc/decision");
     expect(init?.method).toBe("POST");
-    expect(JSON.parse(init?.body as string)).toEqual({ action: "reject", comment: "client confirmed" });
+    expect(JSON.parse(init?.body as string)).toEqual({
+      action: "reject",
+      comment: "client confirmed",
+      seen_updated_at: "2026-12-17T21:00:00.123456Z",
+    });
   });
 
   it("turns error bodies into ApiError", async () => {
@@ -31,7 +35,9 @@ describe("Api", () => {
       Promise.resolve(respond(409, { error: "decided", message: "case already decided" })),
     );
     const api = new Api("http://gateway/api", () => Promise.resolve("t"), fetcher);
-    await expect(api.decide("abc", "approve", "")).rejects.toEqual(new ApiError(409, "case already decided"));
+    await expect(api.decide("abc", "approve", "", "2026-12-17T21:00:00Z")).rejects.toEqual(
+      new ApiError(409, "case already decided"),
+    );
   });
 
   it("reports an unreachable gateway", async () => {

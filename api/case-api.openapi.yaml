@@ -75,6 +75,8 @@ paths:
         Role: agent. The body is the agent's `Investigation` (agent/src/agent/loop.py), at most 2 MiB;
         case-api checks `case_id`, `status`, `model` and, for a completed one, the dossier's recommendation,
         scenario, risk score and summary, and stores the whole document. Replaces an earlier one.
+        Taken only while the case is `queued`, otherwise 409 `not_queued`; sending the stored document
+        again is not an error.
       requestBody:
         required: true
         content:
@@ -108,6 +110,12 @@ paths:
               properties:
                 action: {type: string, enum: [approve, reject]}
                 comment: {type: string, maxLength: 1000}
+                seen_updated_at:
+                  type: [string, "null"]
+                  format: date-time
+                  description: |
+                    `updated_at` of the case as the analyst read it. If the case changed since, the decision
+                    is refused with 409 `changed`. Without it the decision applies to the current state.
       responses:
         "200":
           description: Decided
@@ -128,7 +136,7 @@ components:
             type: object
             required: [error, message]
             properties:
-              error: {type: string, examples: [invalid, unauthorized, forbidden, not_found, decided, too_large]}
+              error: {type: string, examples: [invalid, unauthorized, forbidden, not_found, decided, changed, not_queued, too_large]}
               message: {type: string}
   schemas:
     Status:
