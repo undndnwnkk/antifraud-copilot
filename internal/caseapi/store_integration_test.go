@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -290,45 +291,33 @@ func TestAutoInvestigateQueuesNewCases(t *testing.T) {
 	}
 }
 
-func TestRelayPublishesTheOutboxOnce(t *testing.T) {
-	s := scratchStore(t)
-	ctx := context.Background()
-	brokers := strings.Split(testenv.Get(t, "KAFKA_BROKERS", "localhost:9092"), ",")
-	topic := "case-events-test-" + uuid.NewString()[:8]
+func outboxTopic(t *testing.T) (brokers []string, topic string) {
+	t.Helper()
+	brokers = strings.Split(testenv.Get(t, "KAFKA_BROKERS", "localhost:9092"), ",")
+	topic = "case-events-test-" + uuid.NewString()[:8]
 	admin, err := kgo.NewClient(kgo.SeedBrokers(brokers...))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Close()
+	t.Cleanup(admin.Close)
 	adm := kadm.NewClient(admin)
-	if _, err := adm.CreateTopic(ctx, 1, 1, nil, topic); err != nil {
+	if _, err := adm.CreateTopic(context.Background(), 1, 1, nil, topic); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = adm.DeleteTopics(context.Background(), topic) })
+	return brokers, topic
+}
 
-	for i := range 3 {
-		if _, err := s.Pool().Exec(ctx, `INSERT INTO outbox (topic, key, event_type, payload) VALUES ($1, $2, $3, $4)`,
-			topic, "case-1", caseapi.EventCreated, `{"n":`+string(rune('0'+i))+`}`); err != nil {
-			t.Fatal(err)
-		}
-	}
-	producer, err := kafka.NewProducer(kafka.Config{Brokers: brokers})
-	if err != nil {
+func addEvent(t *testing.T, s *caseapi.Store, topic string, n int) {
+	t.Helper()
+	if _, err := s.Pool().Exec(context.Background(), `INSERT INTO outbox (topic, key, event_type, payload) VALUES ($1, $2, $3, $4)`,
+		topic, "case-1", caseapi.EventCreated, `{"n":`+strconv.Itoa(n)+`}`); err != nil {
 		t.Fatal(err)
 	}
-	defer producer.Close()
-	relay := caseapi.NewRelay(s.Pool(), producer, quiet, 10*time.Millisecond, 2)
+}
 
-	if n, err := relay.PublishBatch(ctx); err != nil || n != 2 {
-		t.Fatalf("first batch = %d, %v", n, err)
-	}
-	if n, err := relay.PublishBatch(ctx); err != nil || n != 1 {
-		t.Fatalf("second batch = %d, %v", n, err)
-	}
-	if n, err := relay.PublishBatch(ctx); err != nil || n != 0 {
-		t.Fatalf("third batch = %d, %v", n, err)
-	}
-
+func readEvents(t *testing.T, brokers []string, topic string, want int) []string {
+	t.Helper()
 	consumer, err := kgo.NewClient(kgo.SeedBrokers(brokers...), kgo.ConsumeTopics(topic),
 		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()))
 	if err != nil {
@@ -336,9 +325,9 @@ func TestRelayPublishesTheOutboxOnce(t *testing.T) {
 	}
 	defer consumer.Close()
 	var got []string
-	deadline, cancel := context.WithTimeout(ctx, 10*time.Second)
+	deadline, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	for len(got) < 3 {
+	for len(got) < want {
 		fetches := consumer.PollFetches(deadline)
 		if deadline.Err() != nil {
 			t.Fatalf("got %v before the deadline", got)
@@ -347,7 +336,82 @@ func TestRelayPublishesTheOutboxOnce(t *testing.T) {
 			got = append(got, string(r.Value)+"@"+kafka.Header(r, caseapi.HeaderEventID)+":"+kafka.Header(r, caseapi.HeaderEventType))
 		})
 	}
+	return got
+}
+
+func TestRelayPublishesTheOutboxOnce(t *testing.T) {
+	s := scratchStore(t)
+	ctx := context.Background()
+	brokers, topic := outboxTopic(t)
+	for i := range 3 {
+		addEvent(t, s, topic, i)
+	}
+	producer, err := kafka.NewProducer(kafka.Config{Brokers: brokers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer producer.Close()
+	relay := caseapi.NewRelay(s.Pool(), producer, quiet, 10*time.Millisecond, 2)
+
+	for i, want := range []int{2, 1, 0} {
+		if n, err := relay.PublishBatch(ctx); err != nil || n != want {
+			t.Fatalf("batch %d = %d, %v, want %d", i, n, err, want)
+		}
+	}
+	got := readEvents(t, brokers, topic, 3)
 	if strings.Join(got, " ") != `{"n": 0}@1:case.created {"n": 1}@2:case.created {"n": 2}@3:case.created` {
 		t.Errorf("published %v", got)
+	}
+}
+
+type gate struct {
+	reached, open chan struct{}
+}
+
+func (g gate) OnProduceRecordBuffered(*kgo.Record) {
+	close(g.reached)
+	<-g.open
+}
+
+func TestSecondRelayDoesNotOvertakeTheFirst(t *testing.T) {
+	s := scratchStore(t)
+	ctx := context.Background()
+	brokers, topic := outboxTopic(t)
+	slow := gate{reached: make(chan struct{}), open: make(chan struct{})}
+	slowProducer, err := kgo.NewClient(kgo.SeedBrokers(brokers...), kgo.WithHooks(slow))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slowProducer.Close()
+	producer, err := kafka.NewProducer(kafka.Config{Brokers: brokers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer producer.Close()
+	first := caseapi.NewRelay(s.Pool(), slowProducer, quiet, 10*time.Millisecond, 10)
+	second := caseapi.NewRelay(s.Pool(), producer, quiet, 10*time.Millisecond, 10)
+
+	addEvent(t, s, topic, 0)
+	done := make(chan error, 1)
+	go func() {
+		_, err := first.PublishBatch(ctx)
+		done <- err
+	}()
+	<-slow.reached
+	addEvent(t, s, topic, 1)
+	overtook, err := second.PublishBatch(ctx)
+	close(slow.open)
+	if err != nil || overtook != 0 {
+		t.Errorf("second relay published %d events, %v, while the first still holds an earlier one", overtook, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.PublishBatch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := readEvents(t, brokers, topic, 2)
+	if strings.Join(got, " ") != `{"n": 0}@1:case.created {"n": 1}@2:case.created` {
+		t.Errorf("events of one case arrived as %v", got)
 	}
 }
