@@ -202,6 +202,6 @@ def test_loop_cites_a_policy_passage_in_the_dossier() -> None:
     assert [r.tool for r in result.results] == ["search_policies", "velocity"]
     rejected = next(call for call in result.tool_calls if call.call_id == "b")
     assert rejected.error is not None
-    assert "must cite a result with this client's data" in rejected.error
+    assert "must cite a non-empty result with this client's data" in rejected.error
     assert result.dossier is not None
     assert [item.ref for item in result.dossier.evidence] == ["E1", "E2"]
