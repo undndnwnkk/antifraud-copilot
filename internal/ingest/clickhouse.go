@@ -17,7 +17,7 @@ const insertPayments = `INSERT INTO payments (id, ts, client_id, card_id, mercha
 	counterparty_id, amount_kopecks, currency, country, mcc)`
 
 const selectExisting = `SELECT id FROM payments
-	WHERE client_id IN (?) AND id IN (?) AND ts BETWEEN ? AND ?`
+	WHERE client_id IN (@clients) AND id IN (@ids) AND ts BETWEEN @from AND @to`
 
 type ClickHouseConfig struct {
 	Addr        string
@@ -83,7 +83,8 @@ func (c *ClickHouse) Existing(ctx context.Context, payments []payment.Payment) (
 		ids = append(ids, p.ID.String())
 		from, to = earlier(from, p.TS), later(to, p.TS)
 	}
-	rows, err := c.conn.Query(ctx, selectExisting, clients, ids, from.UTC(), to.UTC())
+	rows, err := c.conn.Query(ctx, selectExisting, clickhouse.Named("clients", clients), clickhouse.Named("ids", ids),
+		clickhouse.DateNamed("from", from.UTC(), clickhouse.MilliSeconds), clickhouse.DateNamed("to", to.UTC(), clickhouse.MilliSeconds))
 	if err != nil {
 		return nil, fmt.Errorf("look up %d payment ids: %w", len(ids), err)
 	}
