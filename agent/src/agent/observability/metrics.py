@@ -1,4 +1,5 @@
 import logging
+from http.client import HTTPException
 from uuid import uuid4
 
 from prometheus_client import CollectorRegistry, Counter, Histogram, pushadd_to_gateway
@@ -98,5 +99,5 @@ class AgentMetrics:
                 grouping_key={"instance": self.instance, "mode": self.mode},
                 timeout=PUSH_TIMEOUT_SECONDS,
             )
-        except OSError as err:
+        except (OSError, HTTPException) as err:
             log.warning("metrics not pushed to %s: %s", gateway, err)

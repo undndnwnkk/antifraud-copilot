@@ -38,6 +38,6 @@ class Decision(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     action: Literal["approve", "reject"]
-    analyst: str = Field(min_length=1, max_length=100)
+    analyst: str = Field(min_length=1, max_length=255)
     comment: str = Field(default="", max_length=1000)
     decided_at: AwareDatetime

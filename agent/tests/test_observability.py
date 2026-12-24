@@ -1,3 +1,5 @@
+import socket
+import threading
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -177,3 +179,19 @@ def test_tool_names_outside_the_catalog_share_one_label() -> None:
     value = metrics.registry.get_sample_value
     assert value("agent_tool_calls_total", {"tool": "unknown", "outcome": "ok"}) == 1
     assert value("agent_tool_calls_total", {"tool": "velocity", "outcome": "ok"}) is None
+
+
+def test_a_gateway_that_does_not_speak_http_is_only_a_warning() -> None:
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def answer() -> None:
+        conn, _ = server.accept()
+        with conn:
+            conn.recv(65536)
+            conn.sendall(b"this is not http\r\n\r\n")
+
+    threading.Thread(target=answer, daemon=True).start()
+    try:
+        AgentMetrics().push(f"http://127.0.0.1:{server.getsockname()[1]}")
+    finally:
+        server.close()

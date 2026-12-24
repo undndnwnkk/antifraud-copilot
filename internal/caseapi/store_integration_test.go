@@ -260,6 +260,29 @@ func TestDecisionIsRefusedWhenTheCaseChangedSinceItWasRead(t *testing.T) {
 	}
 }
 
+func TestDossierPostgresCannotStoreIsInvalidInput(t *testing.T) {
+	s := scratchStore(t)
+	ctx := context.Background()
+	a := alert("burst")
+	if _, err := s.CreateFromAlerts(ctx, []caseapi.Alert{a}, true); err != nil {
+		t.Fatal(err)
+	}
+	body := strings.Replace(investigationBody(a.AlertID), `"failure":null`, `"failure":"NUL \u0000 inside"`, 1)
+	inv, err := caseapi.ParseInvestigation(a.AlertID, []byte(body))
+	if err != nil || !strings.Contains(string(inv.Body), `\u0000`) {
+		t.Fatalf("body = %s, %v", inv.Body, err)
+	}
+	if _, err := s.SaveInvestigation(ctx, a.AlertID, inv); !errors.Is(err, caseapi.ErrInvalid) {
+		t.Errorf("error = %v, want ErrInvalid, so the agent does not send it again forever", err)
+	}
+	if _, err := s.SaveInvestigation(ctx, a.AlertID, dossier(t, a.AlertID, "likely_legit")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveInvestigation(ctx, a.AlertID, inv); !errors.Is(err, caseapi.ErrInvalid) {
+		t.Errorf("error in review = %v, want ErrInvalid", err)
+	}
+}
+
 func TestServiceRoleCannotDeleteOrChangeDecisions(t *testing.T) {
 	s := scratchStore(t)
 	ctx := context.Background()

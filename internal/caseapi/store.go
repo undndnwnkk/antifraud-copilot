@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/undndnwnkk/antifraud-copilot/internal/platform/envconfig"
@@ -22,6 +24,8 @@ const summaryColumns = `c.id, c.payment_id, c.client_id, c.rule, c.alert_ts, c.s
 const summaryFrom = `FROM cases c
 	LEFT JOIN investigations i ON i.case_id = c.id
 	LEFT JOIN decisions d ON d.case_id = c.id`
+
+const dataException = "22"
 
 type DBConfig struct {
 	URL string
@@ -231,11 +235,18 @@ func lockOpen(ctx context.Context, tx pgx.Tx, id uuid.UUID) (openCase, error) {
 	return c, nil
 }
 
+func refusedData(err error) error {
+	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, dataException) {
+		return fmt.Errorf("%w: Postgres cannot store it: %s", ErrInvalid, pgErr.Message)
+	}
+	return err
+}
+
 func sameInvestigation(ctx context.Context, tx pgx.Tx, id uuid.UUID, inv Investigation) (bool, error) {
 	var same bool
 	err := tx.QueryRow(ctx, `SELECT body = $2 FROM investigations WHERE case_id = $1`, id, inv.Body).Scan(&same)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return false, fmt.Errorf("compare investigation of case %s: %w", id, err)
+		return false, fmt.Errorf("compare investigation of case %s: %w", id, refusedData(err))
 	}
 	return same, nil
 }
@@ -289,7 +300,7 @@ func (s *Store) SaveInvestigation(ctx context.Context, id uuid.UUID, inv Investi
 				scenario = excluded.scenario, risk_score = excluded.risk_score, model = excluded.model,
 				body = excluded.body, created_at = now()`,
 			id, inv.Status, inv.Recommendation, inv.Scenario, inv.RiskScore, inv.Model, inv.Body); err != nil {
-			return fmt.Errorf("save investigation of case %s: %w", id, err)
+			return fmt.Errorf("save investigation of case %s: %w", id, refusedData(err))
 		}
 		if err := setStatus(ctx, tx, id, StatusInReview); err != nil {
 			return err

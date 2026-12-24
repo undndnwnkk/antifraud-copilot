@@ -13,8 +13,10 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from agent.case_api import CaseApiError, DecisionDetails
-from agent.graph import Remember, ReviewState, thread_config
+from agent.case_api import CaseApiError, CaseRefusedError, DecisionDetails
+from agent.graph import SAVE_INVESTIGATION, Remember, ReviewState, thread_config
+from agent.llm.base import Usage
+from agent.loop import Investigation
 from agent.store import CaseAlreadyDecidedError, CaseNotFoundError, CaseStore
 
 CASE_EVENTS_TOPIC = "case-events"
@@ -71,6 +73,7 @@ class Worker:
         attempts: int = 3,
         sleep: Callable[[float], None] = time.sleep,
         on_spend: Callable[[], None] = lambda: None,
+        check_data: Callable[[], None] = lambda: None,
     ) -> None:
         self._store = store
         self._graph = graph
@@ -78,6 +81,7 @@ class Worker:
         self._remember_case = remember
         self._status_of = status_of
         self._on_spend = on_spend
+        self._check_data = check_data
         self._left = max_investigations
         self._attempts = attempts
         self._sleep = sleep
@@ -95,17 +99,22 @@ class Worker:
         if status != "queued":
             log.info("case %s is %s, not queued: investigation request skipped", case_id, status)
             return Outcome.SKIPPED
-        if self._left <= 0:
-            return Outcome.OUT_OF_BUDGET
-        self._left -= 1
-        self._on_spend()
-        config = thread_config(case_id)
-        if self._graph.get_state(config).values:
-            self._checkpointer.delete_thread(str(case_id))
-        try:
-            self._graph.invoke({"case_id": str(case_id)}, config)
-        except CaseApiError as err:
-            self._resume_save(case_id, err)
+        state = self._graph.get_state(thread_config(case_id))
+        if state.next == (SAVE_INVESTIGATION,):
+            log.info("case %s: storing the investigation of an earlier run", case_id)
+            self._run_graph(case_id, None)
+        else:
+            if self._left <= 0:
+                return Outcome.OUT_OF_BUDGET
+            try:
+                self._check_data()
+            except Exception as err:
+                raise RetryLaterError(f"case {case_id}: no data to investigate: {err}") from err
+            self._left -= 1
+            self._on_spend()
+            if state.values:
+                self._checkpointer.delete_thread(str(case_id))
+            self._run_graph(case_id, {"case_id": str(case_id)})
         self.investigated += 1
         investigation = self._store.get_investigation(case_id)
         log.info(
@@ -116,17 +125,58 @@ class Worker:
         )
         return Outcome.INVESTIGATED
 
-    def _resume_save(self, case_id: UUID, first: CaseApiError) -> None:
-        error = first
-        for attempt in range(1, self._attempts + 1):
-            log.warning("case %s: storing the investigation failed (%s), retrying", case_id, error)
-            self._sleep(2.0**attempt)
+    def _run_graph(self, case_id: UUID, start: ReviewState | None) -> None:
+        config = thread_config(case_id)
+        try:
+            self._with_retries(
+                case_id,
+                lambda attempt: self._graph.invoke(start if attempt == 0 else None, config),
+            )
+        except RetryLaterError:
+            raise
+        except (CaseNotFoundError, CaseAlreadyDecidedError):
+            self._checkpointer.delete_thread(str(case_id))
+            raise
+        except CaseRefusedError as err:
+            log.error("case %s: %s", case_id, err)
+            self._store_failure(case_id, f"case-api refused the investigation: {err}")
+        except Exception as err:
+            log.exception("case %s: the investigation crashed", case_id)
+            self._store_failure(case_id, f"the agent crashed: {type(err).__name__}")
+
+    def _with_retries(self, case_id: UUID, work: Callable[[int], object]) -> None:
+        for attempt in range(self._attempts + 1):
             try:
-                self._graph.invoke(None, thread_config(case_id))
+                work(attempt)
                 return
+            except CaseRefusedError:
+                raise
             except CaseApiError as err:
-                error = err
-        raise RetryLaterError(f"case {case_id}: investigation done but not stored: {error}")
+                if attempt == self._attempts:
+                    raise RetryLaterError(
+                        f"case {case_id}: the investigation is not stored: {err}"
+                    ) from err
+                log.warning("case %s: case-api failed (%s), retrying", case_id, err)
+                self._sleep(2.0 ** (attempt + 1))
+
+    def _store_failure(self, case_id: UUID, failure: str) -> None:
+        done = self._graph.get_state(thread_config(case_id)).values.get("investigation")
+        paid = Investigation.model_validate(done) if done else None
+        failed = Investigation(
+            case_id=case_id,
+            status="failed",
+            dossier=None,
+            failure=failure,
+            model=(paid.model if paid else "") or "unknown",
+            steps=paid.steps if paid else 0,
+            tool_calls=[],
+            results=[],
+            usage=paid.usage if paid else Usage(),
+            cost_nano_usd=paid.cost_nano_usd if paid else None,
+            elapsed_ms=paid.elapsed_ms if paid else 0,
+        )
+        self._with_retries(case_id, lambda _: self._store.save_investigation(failed))
+        self._checkpointer.delete_thread(str(case_id))
 
     def _remember(self, case_id: UUID, details: DecisionDetails) -> Outcome:
         decision = self._store.get_decision(case_id)
@@ -163,6 +213,9 @@ class Worker:
             except RetryLaterError as err:
                 log.error("%s", err)
                 return Outcome.RETRY_LATER
+            except CaseRefusedError as err:
+                log.error("%s for case %s skipped: %s", event.type, event.case_id, err)
+                return Outcome.SKIPPED
             except CaseApiError as err:
                 if attempt == self._attempts:
                     log.error("%s for case %s failed: %s", event.type, event.case_id, err)
@@ -171,6 +224,9 @@ class Worker:
                     "%s for case %s, attempt %d: %s", event.type, event.case_id, attempt, err
                 )
                 self._sleep(2.0**attempt)
+            except Exception:
+                log.exception("%s for case %s skipped", event.type, event.case_id)
+                return Outcome.SKIPPED
         return Outcome.SKIPPED
 
     def run(
