@@ -89,6 +89,7 @@ services:
       KNOWLEDGE_URL: postgresql://postgres:5432/knowledge
       KNOWLEDGE_RO_USER: knowledge_ro
       KNOWLEDGE_MEMORY_USER: knowledge_memory
+      AGENT_MAX_SECONDS: "300"
       AGENT_WORKER_MAX_INVESTIGATIONS: "10"
       AGENT_WORKER_BUDGET_FILE: /data/investigations-spent
     secretEnv:

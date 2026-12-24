@@ -30,7 +30,7 @@ spec:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
-      terminationGracePeriodSeconds: {{ if $svc.worker }}60{{ else }}20{{ end }}
+      terminationGracePeriodSeconds: {{ if $svc.worker }}{{ add (int $svc.env.AGENT_MAX_SECONDS) 60 }}{{ else }}20{{ end }}
       containers:
         - name: {{ $name }}
           image: {{ include "antifraud.image" $ctx }}

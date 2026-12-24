@@ -57,7 +57,7 @@ make app-up                # all services and the UI in Docker (deploy/compose/a
 make images                # build every service image (antifraud/<name>:dev); one: make image-gateway, image-agent, image-ui
 make k8s-tools             # pinned kind, kubectl, helm, terraform into .tools/
 make kind-deploy           # images + Terraform cluster + kind load + Secret from .env + helm upgrade --install; make kind-down
-make helm-lint tf-check    # what CI checks for the chart and Terraform
+make helm-lint deploy-test tf-check   # what CI checks for the chart, the deploy targets and Terraform
 make obs-up                # Prometheus, Pushgateway, Grafana :3001, Langfuse :3000 (~3 GB RAM); make obs-down
 make migrate-create NAME=add_merchants   # new goose SQL migration in migrations/clickhouse/
 ```
