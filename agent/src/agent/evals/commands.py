@@ -225,6 +225,9 @@ def cmd_eval_replay(args: argparse.Namespace, out: TextIO) -> int:
     pairs = list(zip(run.cases, run.records, strict=True))
     if args.case_ids:
         wanted = set(args.case_ids)
+        if missing := wanted - {case.case.case_id for case in run.cases}:
+            out.write(f"not in the recording: {', '.join(sorted(map(str, missing)))}\n")
+            return EXIT_FAILED
         pairs = [pair for pair in pairs if pair[0].case.case_id in wanted]
     if args.limit:
         pairs = pairs[: args.limit]
@@ -232,20 +235,14 @@ def cmd_eval_replay(args: argparse.Namespace, out: TextIO) -> int:
         update={"cases": [case for case, _ in pairs], "records": [record for _, record in pairs]}
     )
     replayed = replay_eval(run, tool_templates())
-    recorded = {score.case_id: score for score in run.report.scores}
-    mismatches = 0
-    for score in replayed.scores:
-        before = recorded[score.case_id]
-        same = (score.recommendation, score.predicted_scenario, score.status) == (
-            before.recommendation,
-            before.predicted_scenario,
-            before.status,
-        )
-        mismatches += not same
-        out.write(("   " if same else "!! ") + score_line(score) + "\n")
-    out.write(f"\n{summary(replayed)}\n")
-    if mismatches:
-        out.write(f"{mismatches} cases replayed differently from the recording\n")
+    for score in replayed.report.scores:
+        changed = replayed.differences.get(score.case_id, [])
+        out.write(("!! " if changed else "   ") + score_line(score) + "\n")
+        if changed:
+            out.write(f"      changed: {', '.join(changed)}\n")
+    out.write(f"\n{summary(replayed.report)}\n")
+    if replayed.differences:
+        out.write(f"{len(replayed.differences)} cases replayed differently from the recording\n")
         return EXIT_FAILED
     return EXIT_OK
 

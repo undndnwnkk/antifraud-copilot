@@ -74,6 +74,16 @@ def test_payment_not_in_the_cited_result_is_rejected() -> None:
         Dossier.model_validate(dossier(evidence=evidence), context=CONTEXT)
 
 
+def test_an_empty_result_can_support_a_dossier_but_not_carry_it_alone() -> None:
+    empty = RESULTS["E1"].model_copy(update={"ref": "E3", "rows": [], "payment_ids": frozenset()})
+    context = CONTEXT | {"results": RESULTS | {"E3": empty}}
+    nothing_found = {"ref": "E3", "claim": "no payments from other countries"}
+    with pytest.raises(ValidationError, match="must cite a non-empty result"):
+        Dossier.model_validate(dossier(evidence=[nothing_found]), context=context)
+    supported = [nothing_found, {"ref": "E2", "claim": "7 payments in 30 minutes"}]
+    Dossier.model_validate(dossier(evidence=supported), context=context)
+
+
 def test_without_context_refs_are_not_checked() -> None:
     Dossier.model_validate(dossier(evidence=[{"ref": "E9", "claim": "stored earlier"}]))
 

@@ -86,11 +86,13 @@ class Dossier(BaseModel):
         known_payments: set[UUID] = set(context.get("known_payment_ids", ()))
         problems = []
         if not any(
-            item.ref in results and results[item.ref].source == "client_data"
+            item.ref in results
+            and results[item.ref].source == "client_data"
+            and results[item.ref].rows
             for item in self.evidence
         ):
             problems.append(
-                "at least one evidence item must cite a result with this client's data; "
+                "at least one evidence item must cite a non-empty result with this client's data; "
                 "policies and similar cases are context, not evidence about the client"
             )
         for item in self.evidence:

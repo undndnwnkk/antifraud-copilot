@@ -194,7 +194,8 @@ and MRR 0.96 on 24 queries (8 of them in Russian); a query takes 209 ms median, 
   - the analyst role decides; the agent's token can only read cases and attach dossiers;
   - the LLM budget is capped per worker run and survives container restarts.
 - **Evidence is checked:** every claim in a dossier must cite the ref of a real tool result. Cited payment ids
-  must appear in that result, and at least one cited result must be the client's own data.
+  must appear in that result (the alert payment may be cited with any result), and at least one cited result must
+  be the client's own data and not empty.
 
 ## Run it differently
 
